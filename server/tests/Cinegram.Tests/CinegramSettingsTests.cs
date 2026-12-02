@@ -50,6 +50,7 @@ public class CinegramSettingsTests
         var settings = Read(new()
         {
             ["DATABASE_PATH"] = "/elsewhere/cinegram.db",
+            ["TEMP_DIR"] = "/data/media/scratch",
             ["APP_VERSION"] = "v9.9.9",
             ["TELEGRAM_API_ID"] = "12345",
             ["TELEGRAM_API_HASH"] = "hash",
@@ -76,6 +77,9 @@ public class CinegramSettingsTests
         });
 
         Assert.Equal("/elsewhere/cinegram.db", settings.Paths.Database);
+        Assert.Equal("/data/media/scratch/downloads", settings.Paths.TempDownloads);
+        Assert.Equal("/data/media/scratch/uploads", settings.Paths.TempUploads);
+        Assert.Equal("/data/media/scratch/backups", settings.Paths.TempBackups);
         Assert.Equal("v9.9.9", settings.Version.Current);
         Assert.Equal((12345, "hash", "123:token"), (settings.Telegram!.ApiId, settings.Telegram.ApiHash, settings.Telegram.BotToken));
         Assert.Equal([111L, 222L], settings.Telegram.AllowedUserIds);
