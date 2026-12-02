@@ -70,6 +70,17 @@ export interface CatalogSeries {
 
 export type CatalogItem = CatalogMovie | CatalogSeries;
 
+/** `language` is the ISO 639-1 code of the poster's text, null for a poster without text. */
+export interface TmdbPoster {
+  file_path: string;
+  language: string | null;
+}
+
+export interface TmdbPosters {
+  original_language: string | null;
+  posters: TmdbPoster[];
+}
+
 export interface SeriesMatchPlan {
   matches: { collection_id: number; path: string; season: number; episode: number }[];
   skips: { season: number; episode: number; reason: string }[];
