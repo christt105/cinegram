@@ -389,7 +389,7 @@ public class WatchedFilesTests : IAsyncLifetime
         public Task<IReadOnlyList<TmdbSearchHit>> SearchAsync(string query, string kind, CancellationToken ct = default) =>
             throw new NotSupportedException();
 
-        public Task<IReadOnlyList<string>> GetPosterPathsAsync(string mediaType, int tmdbId, CancellationToken ct = default) =>
+        public Task<TmdbPosters> GetPostersAsync(string mediaType, int tmdbId, CancellationToken ct = default) =>
             throw new NotSupportedException();
     }
 }

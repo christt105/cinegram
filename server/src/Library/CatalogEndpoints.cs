@@ -121,8 +121,8 @@ public static class CatalogEndpoints
 
         app.MapGet("/movies/{id:int}/posters", async (int id, Catalog catalog, ITmdbLookup tmdb, CancellationToken ct) =>
             await catalog.GetMovieAsync(id, ct) is { TmdbId: { } tmdbId }
-                ? Json(await tmdb.GetPosterPathsAsync("movie", tmdbId, ct))
-                : Json(Array.Empty<string>()));
+                ? Json(await tmdb.GetPostersAsync("movie", tmdbId, ct))
+                : Json(TmdbPosters.None));
 
         app.MapDelete("/movies/{id:int}", async (int id, Catalog catalog, CancellationToken ct) =>
             await catalog.DeleteMovieAsync(id, ct)
@@ -176,8 +176,8 @@ public static class CatalogEndpoints
 
         app.MapGet("/series/{id:int}/posters", async (int id, Catalog catalog, ITmdbLookup tmdb, CancellationToken ct) =>
             await catalog.GetSeriesAsync(id, ct) is { TmdbId: { } tmdbId }
-                ? Json(await tmdb.GetPosterPathsAsync("tv", tmdbId, ct))
-                : Json(Array.Empty<string>()));
+                ? Json(await tmdb.GetPostersAsync("tv", tmdbId, ct))
+                : Json(TmdbPosters.None));
 
         app.MapDelete("/series/{id:int}", async (int id, Catalog catalog, CancellationToken ct) =>
             await catalog.DeleteSeriesAsync(id, ct)

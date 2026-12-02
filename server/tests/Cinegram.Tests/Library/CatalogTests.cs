@@ -637,13 +637,16 @@ public class CatalogTests : IAsyncLifetime
     [Fact]
     public async Task Posters_come_from_tmdb_and_are_empty_without_an_id()
     {
-        _tmdb.Posters[("movie", 1)] = ["/a.jpg", "/b.jpg"];
+        _tmdb.Posters[("movie", 1)] = new TmdbPosters("ja", [new("/a.jpg", "es"), new("/b.jpg", null)]);
         var movie = await Add(new Movie { TmdbId = 1, Title = "Posters" });
         var untracked = await Add(new Movie { Title = "No TMDB" });
 
-        Assert.Equal(["/a.jpg", "/b.jpg"], (await _http.GetFromJsonAsync<string[]>($"/movies/{movie.Id}/posters"))!);
-        Assert.Empty((await _http.GetFromJsonAsync<string[]>($"/movies/{untracked.Id}/posters"))!);
-        Assert.Empty((await _http.GetFromJsonAsync<string[]>("/series/9/posters"))!);
+        var found = await _http.GetStringAsync($"/movies/{movie.Id}/posters");
+        Assert.Equal(
+            """{"original_language":"ja","posters":[{"file_path":"/a.jpg","language":"es"},{"file_path":"/b.jpg","language":null}]}""",
+            found);
+        Assert.Equal("""{"original_language":null,"posters":[]}""", await _http.GetStringAsync($"/movies/{untracked.Id}/posters"));
+        Assert.Equal("""{"original_language":null,"posters":[]}""", await _http.GetStringAsync("/series/9/posters"));
     }
 
     [Fact]
@@ -1051,7 +1054,7 @@ public class CatalogTests : IAsyncLifetime
         private readonly Dictionary<string, List<TmdbTitle>> _searches = new(StringComparer.OrdinalIgnoreCase);
 
         public Dictionary<int, int> TvdbIds { get; } = new();
-        public Dictionary<(string, int), List<string>> Posters { get; } = new();
+        public Dictionary<(string, int), TmdbPosters> Posters { get; } = new();
         public List<(string, int)> Lookups { get; } = [];
         public List<string> Searches { get; } = [];
         public bool FailSearches { get; set; }
@@ -1082,7 +1085,7 @@ public class CatalogTests : IAsyncLifetime
         public Task<int?> GetTvdbIdAsync(int tvId, CancellationToken ct = default) =>
             Task.FromResult(TvdbIds.TryGetValue(tvId, out var id) ? id : (int?)null);
 
-        public Task<IReadOnlyList<string>> GetPosterPathsAsync(string mediaType, int id, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<string>>(Posters.GetValueOrDefault((mediaType, id)) ?? []);
+        public Task<TmdbPosters> GetPostersAsync(string mediaType, int id, CancellationToken ct = default) =>
+            Task.FromResult(Posters.GetValueOrDefault((mediaType, id)) ?? TmdbPosters.None);
     }
 }

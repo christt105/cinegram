@@ -47,8 +47,8 @@ public interface ITmdbApi
 
     Task<int?> GetTvdbIdAsync(int tvId, CancellationToken ct = default);
 
-    /// <summary>File paths of every poster TMDB has for the title, in any language.</summary>
-    Task<IReadOnlyList<string>> GetPosterPathsAsync(string mediaType, int id, CancellationToken ct = default);
+    /// <summary>Empty when the lookup fails.</summary>
+    Task<TmdbPosters> GetPostersAsync(string mediaType, int id, CancellationToken ct = default);
 }
 
 /// <summary>A search result as the web and the bot list it. <see cref="Year"/> is "Unknown"
@@ -84,7 +84,7 @@ public interface ITmdbLookup
     Task<IReadOnlyList<TmdbSearchHit>> SearchAsync(string query, string kind, CancellationToken ct = default);
 
     /// <summary>Empty when the lookup fails.</summary>
-    Task<IReadOnlyList<string>> GetPosterPathsAsync(string mediaType, int tmdbId, CancellationToken ct = default);
+    Task<TmdbPosters> GetPostersAsync(string mediaType, int tmdbId, CancellationToken ct = default);
 }
 
 public class TmdbIdentifier(ITmdbApi api) : ITmdbLookup
@@ -104,8 +104,8 @@ public class TmdbIdentifier(ITmdbApi api) : ITmdbLookup
     public Task<TmdbTitle?> GetAsync(string mediaType, int tmdbId, CancellationToken ct = default) =>
         api.GetAsync(mediaType, tmdbId, ct);
 
-    public Task<IReadOnlyList<string>> GetPosterPathsAsync(string mediaType, int tmdbId, CancellationToken ct = default) =>
-        api.GetPosterPathsAsync(mediaType, tmdbId, ct);
+    public Task<TmdbPosters> GetPostersAsync(string mediaType, int tmdbId, CancellationToken ct = default) =>
+        api.GetPostersAsync(mediaType, tmdbId, ct);
 
     public async Task<IReadOnlyList<TmdbSearchHit>> SearchAsync(string query, string kind, CancellationToken ct = default)
     {
@@ -218,22 +218,40 @@ public class TmdbApi : ITmdbApi, IDisposable
         }
     }
 
-    public async Task<IReadOnlyList<string>> GetPosterPathsAsync(string mediaType, int id, CancellationToken ct = default)
+    /// <summary>Asks for the details without a language, because TMDB then lists the posters of
+    /// every language instead of only the requested one.</summary>
+    public async Task<TmdbPosters> GetPostersAsync(string mediaType, int id, CancellationToken ct = default)
     {
         try
         {
-            using var doc = await GetJsonAsync($"{mediaType}/{id}/images", [], ct);
-            if (!doc.RootElement.TryGetProperty("posters", out var posters) || posters.ValueKind != JsonValueKind.Array)
-                return [];
-
-            return posters.EnumerateArray().Select(p => Text(p, "file_path")).OfType<string>().ToList();
+            using var doc = await GetJsonAsync($"{mediaType}/{id}", [("append_to_response", "images")], ct);
+            return ParsePosters(doc.RootElement);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             Log.Error($"[TMDB] Error fetching posters for {mediaType} {id}", ex);
-            return [];
+            return TmdbPosters.None;
         }
     }
+
+    /// <summary>TMDB marks a poster without text with a null language or with "xx".</summary>
+    public static TmdbPosters ParsePosters(JsonElement details)
+    {
+        var posters = details.TryGetProperty("images", out var images)
+            && images.ValueKind == JsonValueKind.Object
+            && images.TryGetProperty("posters", out var list)
+            && list.ValueKind == JsonValueKind.Array
+                ? list.EnumerateArray()
+                    .Select(p => Text(p, "file_path") is { } path ? new TmdbPoster(path, Language(p, "iso_639_1")) : null)
+                    .OfType<TmdbPoster>()
+                    .ToList()
+                : [];
+
+        return new TmdbPosters(Language(details, "original_language"), posters);
+    }
+
+    private static string? Language(JsonElement e, string property) =>
+        Text(e, property) is { } code && code != "xx" ? code : null;
 
     /// <summary>Null for results that are neither a movie nor a series (people, in a multi search).</summary>
     public static TmdbTitle? Parse(JsonElement e, string? mediaType)
