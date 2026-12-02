@@ -44,7 +44,7 @@ public sealed record CinegramSettings(
     /// <summary>What the process is going to run with, for the startup log. No secrets.</summary>
     public IEnumerable<string> Describe()
     {
-        yield return $"[Settings] Version {Version.Current}, data in {Paths.Root}, database {Paths.Database}.";
+        yield return $"[Settings] Version {Version.Current}, data in {Paths.Root}, database {Paths.Database}, temp {Paths.Temp}.";
         yield return $"[Settings] Library: movies {Library.MoviesDir}, shows {Library.ShowsDir}, downloads {Library.DownloadsDir}.";
         yield return Telegram is null
             ? $"[Settings] Telegram: off ({TelegramProblem})."
