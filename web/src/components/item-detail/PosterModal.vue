@@ -32,9 +32,9 @@
           <option v-for="tab in otherTabs" :key="tab.key" :value="tab.key">{{ tab.label }} ({{ tab.posters.length }})</option>
         </select>
       </div>
-      <div class="posters-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 0.75rem; max-height: 45vh; overflow-y: auto; padding-right: 0.5rem;">
-        <div v-for="path in visiblePosters" :key="path" @click="select(path)" class="poster-option" style="cursor: pointer; border-radius: 8px; overflow: hidden; border: 3px solid transparent; transition: all 0.2s; position: relative;" :style="{ borderColor: currentPoster === path ? 'var(--jellyfin-blue)' : 'transparent' }">
-          <img :src="'https://image.tmdb.org/t/p/w185' + path" loading="lazy" style="width: 100%; display: block;" />
+      <div class="posters-grid">
+        <div v-for="path in visiblePosters" :key="path" @click="select(path)" class="poster-option" :style="{ borderColor: currentPoster === path ? 'var(--jellyfin-blue)' : 'transparent' }">
+          <img :src="'https://image.tmdb.org/t/p/w185' + path" loading="lazy" />
           <div v-if="currentPoster === path" style="position: absolute; top: 4px; right: 4px; background: var(--jellyfin-blue); color: white; border-radius: 50%; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: bold;">✓</div>
         </div>
       </div>
@@ -146,6 +146,34 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.posters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  grid-auto-rows: max-content;
+  gap: 0.75rem;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 0.5rem;
+}
+
+.poster-option {
+  position: relative;
+  cursor: pointer;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 3px solid transparent;
+  transition: all 0.2s;
+}
+
+.poster-option img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.05);
+}
+
 .poster-option:hover {
   transform: scale(1.05);
   box-shadow: 0 4px 12px rgba(0,0,0,0.5);
@@ -155,6 +183,21 @@ onMounted(async () => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 600px) {
+  .language-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin-right: -1.5rem;
+    padding-right: 1.5rem;
+  }
+
+  .language-tabs > * {
+    flex-shrink: 0;
+  }
 }
 
 .language-tabs .glass-button {
