@@ -19,6 +19,9 @@ public class DownloadTaskView
     [JsonPropertyName("created_at")] public DateTime CreatedAt { get; set; }
     [JsonPropertyName("completed_at")] public DateTime? CompletedAt { get; set; }
 
+    /// <summary>What a running download is doing right now; null when it is not running.</summary>
+    [JsonPropertyName("live")] public DownloadLiveView? Live { get; set; }
+
     /// <summary>The sum of the collection's file sizes; null once the collection is gone.</summary>
     [JsonPropertyName("size_bytes")] public long? SizeBytes { get; set; }
 

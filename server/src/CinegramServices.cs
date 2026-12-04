@@ -43,6 +43,7 @@ public static class CinegramServices
         });
         services.AddSingleton<WatchedFiles>();
         services.AddSingleton<TransferCancellation>();
+        services.AddSingleton<DownloadLiveTracker>();
         services.AddSingleton<TransferTasks>();
         services.AddSingleton<CatalogIdentifier>();
         services.AddSingleton<Catalog>();

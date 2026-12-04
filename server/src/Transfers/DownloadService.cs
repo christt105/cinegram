@@ -17,17 +17,19 @@ public class DownloadService
     private readonly TelegramOptions _telegram;
     private readonly TransferCancellation _cancellation;
     private readonly DownloadFinisher _finisher;
+    private readonly DownloadLiveTracker _live;
 
     /// <summary>How long to wait before reading the queue again after the database failed.</summary>
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
 
     public DownloadService(WTelegram.Bot bot, Catalog catalog, TransferTasks tasks, TaskQueue queue,
         DataPaths paths, LibraryPaths library, TelegramOptions telegram, TransferCancellation cancellation,
-        UserClientService? userClient = null)
+        DownloadLiveTracker live, UserClientService? userClient = null)
     {
         _cancellation = cancellation;
         _paths = paths;
-        _finisher = new DownloadFinisher(library);
+        _finisher = new DownloadFinisher(library, live);
+        _live = live;
         _telegram = telegram;
         _bot = bot;
         _catalog = catalog;
@@ -92,11 +94,14 @@ public class DownloadService
             // 2. Download all files
             var totalSize = task.Files.Sum(f => f.Filesize);
             long totalDownloaded = 0;
+            _live.Begin(task.TaskId, task.Files.Count(), totalSize);
             long lastReportedTime = DateTime.UtcNow.Ticks;
             var taskStopwatch = System.Diagnostics.Stopwatch.StartNew();
 
+            var partIndex = 0;
             foreach (var file in task.Files)
             {
+                _live.SetPart(task.TaskId, ++partIndex);
                 var route = DownloadRouting.Choose(file, _userClient?.IsAuthenticated == true);
                 Log.Info($"[Downloader] Fetching message {route.MessageId} for file {file.Filename} via {route.Identity}");
                 var fileStopwatch = System.Diagnostics.Stopwatch.StartNew();
@@ -155,7 +160,8 @@ public class DownloadService
                             ct.ThrowIfCancellationRequested();
                             var delta = transmitted - lastBytes;
                             lastBytes = transmitted;
-                            Interlocked.Add(ref totalDownloaded, delta);
+                            var done = Interlocked.Add(ref totalDownloaded, delta);
+                            _live.ReportBytes(task.TaskId, done);
 
                             var nowTicks = DateTime.UtcNow.Ticks;
                             var elapsedSeconds = (nowTicks - lastReportedTime) / (double)TimeSpan.TicksPerSecond;
@@ -235,6 +241,7 @@ public class DownloadService
         }
         finally
         {
+            _live.End(task.TaskId);
             // 6. Cleanup temp folder
             try
             {

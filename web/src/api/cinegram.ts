@@ -330,6 +330,23 @@ export async function fetchStatus(): Promise<StatusReport> {
   return res.json();
 }
 
+export type DownloadPhase = 'downloading' | 'extracting' | 'moving';
+
+/** What a running download is doing right now; held in memory by the server, so it is lost on restart. */
+export interface DownloadLive {
+  phase: DownloadPhase;
+  /** The part being fetched, from 1. */
+  part: number;
+  part_count: number;
+  bytes_done: number;
+  bytes_total: number;
+  /** Smoothed over the last few seconds; 0 until it can be measured. */
+  bytes_per_second: number;
+  eta_seconds: number | null;
+  /** Only while extracting. */
+  extract_percent: number | null;
+}
+
 /** A download task as `/downloads/queue` and `/tasks/downloads` list it. */
 export interface DownloadTaskRow {
   id: number;
@@ -342,6 +359,8 @@ export interface DownloadTaskRow {
   error_message: string | null;
   created_at: string;
   completed_at: string | null;
+  /** Null unless the download is running (and always null in the history). */
+  live?: DownloadLive | null;
   size_bytes: number | null;
   /** 1 for the next download to run among pending and downloading ones; null otherwise. */
   queue_position: number | null;
