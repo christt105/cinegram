@@ -443,6 +443,19 @@ public class Catalog(IDbContextFactory<CinegramDb> dbFactory, CatalogIdentifier 
                                         || f.Collection!.Episode!.Season!.Series!.TmdbId == tmdbId, ct);
     }
 
+    /// <summary>The name and size of every Telegram file stored under a TMDB movie or series.</summary>
+    public async Task<List<(string Filename, long Filesize)>> FilesOfTitleAsync(string mediaType, int tmdbId,
+        CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var files = mediaType == "movie"
+            ? db.Files.Where(f => f.Collection!.Movie!.TmdbId == tmdbId)
+            : db.Files.Where(f => f.Collection!.Season!.Series!.TmdbId == tmdbId
+                                  || f.Collection!.Episode!.Season!.Series!.TmdbId == tmdbId);
+        var rows = await files.Select(f => new { f.Filename, f.Filesize }).ToListAsync(ct);
+        return rows.Select(r => (r.Filename, r.Filesize)).ToList();
+    }
+
     public async Task<bool> DeleteFileAsync(int id, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);

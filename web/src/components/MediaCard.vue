@@ -59,6 +59,7 @@ import { CheckCircle, CircleDashed, CircleOff, CircleSlash, Clock, Cloud, Info, 
 import type { Media } from '../api/jellyfin';
 import type { CatalogSeason } from '../api/cinegram';
 import { formatDay, formatSize } from '../utils/format';
+import { titlePath } from '../api/titles';
 
 interface UIMedia extends Media {
   isOnTelegram?: boolean;
@@ -87,6 +88,7 @@ const props = withDefaults(defineProps<{
 defineEmits(['delete', 'download-all', 'download-season', 'download-episode', 'upload']);
 
 const detailPath = computed(() => {
+  if (props.media.tmdbId != null) return titlePath(props.media.type === 'movie' ? 'movie' : 'tv', props.media.tmdbId);
   const typeParam = props.media.type === 'movie' ? 'movies' : 'series';
   return props.media.id.startsWith('tg-')
     ? `/item/${typeParam}/${props.media.rawId}`

@@ -1,5 +1,6 @@
 import type { DownloadTaskRow, TransferDirection, UploadTaskRow } from '../api/cinegram'
 import { formatDate } from './format'
+import { titlePath } from '../api/titles'
 
 export type TransferItem =
   | { direction: 'download'; row: DownloadTaskRow }
@@ -73,7 +74,10 @@ export const titleOf = (item: TransferItem): string => {
   return row.year && row.media_type === 'movie' ? `${title} (${row.year})` : title
 }
 
-/** The page the task belongs to: the Telegram catalogue for a download, Jellyfin for an upload. */
+/**
+ * The page the task belongs to: the title page when the upload knows its TMDB id, otherwise the old
+ * catalogue or Jellyfin route, which sends titles with a TMDB id on to their title page.
+ */
 export const linkOf = (item: TransferItem): string | null => {
   if (item.direction === 'download') {
     const row = item.row
@@ -82,6 +86,7 @@ export const linkOf = (item: TransferItem): string | null => {
     return null
   }
   const row = item.row
+  if (row.tmdb_id != null) return titlePath(row.media_type === 'movie' ? 'movie' : 'tv', row.tmdb_id)
   if (!row.jellyfin_link_id) return null
   return `/jellyfin/${row.media_type === 'movie' ? 'movies' : 'series'}/${row.jellyfin_link_id}`
 }

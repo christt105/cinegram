@@ -5,8 +5,11 @@ import { useConfirm } from './useConfirm'
 import { findJellyfinItemByTmdbId } from '../api/jellyfin'
 import type { CatalogMovie, CatalogSeries, SeriesMatchPlan } from '../api/cinegram'
 
-/** Loads a catalogue movie or series and runs the actions that act on the whole title. */
-export function useCatalogItem(props: { type: string; id: string }) {
+/**
+ * Loads a catalogue movie or series and runs the actions that act on the whole title. With
+ * `findJellyfinItem: false` it does not look the title up in Jellyfin, for callers that already know.
+ */
+export function useCatalogItem(props: { type: string; id: string }, options: { findJellyfinItem?: boolean } = {}) {
   const notify = useNotifications()
   const ask = useConfirm()
   const movie = ref<CatalogMovie | null>(null)
@@ -45,7 +48,7 @@ export function useCatalogItem(props: { type: string; id: string }) {
         }
         movie.value = props.type === 'movies' ? data as CatalogMovie : null
         series.value = props.type === 'movies' ? null : data as CatalogSeries
-        if (data.tmdb_id) {
+        if (data.tmdb_id && options.findJellyfinItem !== false) {
           checkJellyfinItem(data.tmdb_id)
         }
       }

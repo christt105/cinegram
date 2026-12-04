@@ -6,7 +6,7 @@ namespace Cinegram.Titles;
 /// <summary>
 /// The title page's API: <c>GET /titles/{movie|tv}/{tmdbId}</c> returns the <see cref="TitleInfo"/>,
 /// and <c>POST /titles/{movie|tv}/{tmdbId}/uploaded</c> takes the title's Jellyfin files and says
-/// which already have a copy on Telegram.
+/// which already have a copy on Telegram, or a file of the same size under another name.
 /// </summary>
 public static class TitleEndpoints
 {
@@ -42,10 +42,12 @@ public static class TitleEndpoints
             if (files.Count > MaxFilesPerCheck) return Error(422, $"at most {MaxFilesPerCheck} files per request");
             if (files.Any(f => string.IsNullOrWhiteSpace(f.Name))) return Error(422, "every file needs a name");
 
+            var stored = await catalog.FilesOfTitleAsync(mediaType, tmdbId, ct);
             var checks = new List<UploadedFileCheck>(files.Count);
             foreach (var file in files)
                 checks.Add(new UploadedFileCheck(file.Name!, file.Size,
-                    await IsUploadedAsync(catalog, mediaType, tmdbId, file.Name!, file.Size, ct)));
+                    await IsUploadedAsync(catalog, mediaType, tmdbId, file.Name!, file.Size, ct),
+                    file.Size is { } size && stored.Any(f => f.Filesize == size && f.Filename != file.Name)));
             return Results.Json(checks, WatchEndpoints.Json);
         });
     }

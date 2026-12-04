@@ -119,11 +119,9 @@ const item = ref<any>(null)
 const isLoading = ref(true)
 
 import { apiUrl } from '../config'
-import { useNotifications, viewInTransfers } from '../composables/useNotifications'
-import { useSystemStatus } from '../composables/useSystemStatus'
+import { useJellyfinUpload } from '../composables/useJellyfinUpload'
 
-const notify = useNotifications()
-const { refresh: refreshStatus } = useSystemStatus()
+const { uploadItem } = useJellyfinUpload(item)
 
 const pad = (n: number | undefined) => (n ?? 0).toString().padStart(2, '0')
 const episodeCode = (season: any, ep: any) => `S${pad(season.IndexNumber ?? ep.ParentIndexNumber)}E${pad(ep.IndexNumber)}`
@@ -182,35 +180,6 @@ const checkLocalDatabase = async (tmdbId: string) => {
   } catch (err) {
     console.error("Error checking local DB:", err)
   }
-}
-
-const uploadItem = async (target: any, mediaType: string, forcePath?: string) => {
-    try {
-        const payload = {
-            jellyfin_id: target.Id,
-            tmdb_id: item.value.ProviderIds?.Tmdb ? parseInt(item.value.ProviderIds.Tmdb) : null,
-            media_type: mediaType,
-            path: forcePath || target.Path || item.value.Path,
-            title: target.Name || item.value.Name,
-            year: item.value.ProductionYear
-        };
-        
-        const res = await fetch(`${apiUrl}/uploads/enqueue`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
-        
-        if (res.ok) {
-            notify.success("Upload added to Telegram queue.", viewInTransfers);
-            refreshStatus();
-        } else {
-            notify.error("Error queuing upload.");
-        }
-    } catch (e) {
-        console.error(e);
-        notify.error("Error queuing upload.");
-    }
 }
 
 const formatBytes = (bytes: number) => {
