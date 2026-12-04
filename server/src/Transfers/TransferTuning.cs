@@ -21,12 +21,15 @@ public sealed record TransferTuning(
     int? ParallelTransfersOverride,
     int FilePartSizeBytes,
     int PremiumConnections,
-    long? UploadSplitLimitBytes)
+    long? UploadSplitLimitBytes,
+    long DownloadSpaceReserveBytes = TransferTuning.DefaultDownloadSpaceReserveBytes)
 {
     private const int MaxFilePartSizeBytes = 512 * 1024;
 
     /// <summary>Telegram's split size for a non-Premium account, used when the account is not in play.</summary>
     public const long StandardSplitLimitBytes = 1_950_000_000L;
+
+    public const long DefaultDownloadSpaceReserveBytes = 20_000_000_000L;
 
     public const long PremiumSplitLimitBytes = 3_900_000_000L;
 
@@ -34,7 +37,8 @@ public sealed record TransferTuning(
         Settings.PositiveInt(read, "TELEGRAM_PARALLEL_TRANSFERS"),
         Math.Min((Settings.PositiveInt(read, "TELEGRAM_FILE_PART_SIZE_KB") ?? 512) * 1024, MaxFilePartSizeBytes),
         PremiumDownloadTuning.ParseConnections(read(PremiumDownloadTuning.ConnectionsVariable)),
-        Settings.Long(read, "UPLOAD_SPLIT_LIMIT_MB") is { } mb ? mb * 1_000_000L : null);
+        Settings.Long(read, "UPLOAD_SPLIT_LIMIT_MB") is { } mb ? mb * 1_000_000L : null,
+        Settings.PositiveInt(read, "DOWNLOAD_SPACE_RESERVE_GB") is { } gb ? gb * 1_000_000_000L : DefaultDownloadSpaceReserveBytes);
 
     public int ParallelTransfers(int defaultValue) => ParallelTransfersOverride ?? defaultValue;
 
