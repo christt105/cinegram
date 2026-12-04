@@ -351,6 +351,7 @@ onMounted(() => {
 
 <style scoped>
 .orphan-item {
+  min-width: 0;
   padding: 1rem;
   background: rgba(0, 0, 0, 0.2);
   display: flex;
@@ -379,6 +380,8 @@ onMounted(() => {
   flex-direction: column;
   gap: 0.25rem;
   flex-grow: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .orphan-actions {

@@ -10,39 +10,32 @@
         </p>
         <p class="sr-only" aria-live="polite">{{ announcement }}</p>
       </div>
-      <div class="filters">
-        <!-- Type filters for Telegram Library -->
-        <div v-if="props.type === 'telegram'" class="segmented" role="group" aria-label="Media type">
-          <button type="button" :class="{ active: telegramFilter === 'all' }" :aria-pressed="telegramFilter === 'all'" @click="telegramFilter = 'all'">All</button>
-          <button type="button" :class="{ active: telegramFilter === 'movies' }" :aria-pressed="telegramFilter === 'movies'" @click="telegramFilter = 'movies'">Movies</button>
-          <button type="button" :class="{ active: telegramFilter === 'series' }" :aria-pressed="telegramFilter === 'series'" @click="telegramFilter = 'series'">Series</button>
-        </div>
-        <div v-if="props.type === 'telegram'" class="segmented" role="group" aria-label="Jellyfin presence">
-          <button type="button" :class="{ active: presenceFilter === 'all' }" :aria-pressed="presenceFilter === 'all'" @click="presenceFilter = 'all'">All</button>
-          <button type="button" :class="{ active: presenceFilter === 'only_telegram' }" :aria-pressed="presenceFilter === 'only_telegram'" @click="presenceFilter = 'only_telegram'">Only on Telegram</button>
-          <button type="button" :class="{ active: presenceFilter === 'in_jellyfin' }" :aria-pressed="presenceFilter === 'in_jellyfin'" @click="presenceFilter = 'in_jellyfin'">Also in Jellyfin</button>
-        </div>
-
-        <!-- Backup status filter for Jellyfin libraries -->
-        <div v-if="props.type !== 'telegram'" class="segmented" role="group" aria-label="Backup status">
-          <button type="button" :class="{ active: backupFilter === 'all' }" :aria-pressed="backupFilter === 'all'" @click="backupFilter = 'all'">All</button>
-          <button type="button" :class="{ active: backupFilter === 'backed_up' }" :aria-pressed="backupFilter === 'backed_up'" @click="backupFilter = 'backed_up'">Backed up</button>
-          <button v-if="props.type === 'series'" type="button" :class="{ active: backupFilter === 'partial' }" :aria-pressed="backupFilter === 'partial'" @click="backupFilter = 'partial'">Partial</button>
-          <button type="button" :class="{ active: backupFilter === 'not_backed_up' }" :aria-pressed="backupFilter === 'not_backed_up'" @click="backupFilter = 'not_backed_up'">Not backed up</button>
-        </div>
-
-        <div class="segmented" role="group" aria-label="Sort by">
-          <button type="button" :class="{ active: sortBy === 'latest_added' }" :aria-pressed="sortBy === 'latest_added'" @click="sortBy = 'latest_added'">Latest</button>
-          <button type="button" :class="{ active: sortBy === 'popular' }" :aria-pressed="sortBy === 'popular'" @click="sortBy = 'popular'">Popular</button>
-          <button type="button" :class="{ active: sortBy === 'alphabetical' }" :aria-pressed="sortBy === 'alphabetical'" @click="sortBy = 'alphabetical'">A-Z</button>
-        </div>
-
+      <div v-if="!isPhone" class="filters">
+        <CatalogFilters
+          :type="props.type"
+          v-model:sort-by="sortBy"
+          v-model:telegram-filter="telegramFilter"
+          v-model:presence-filter="presenceFilter"
+          v-model:backup-filter="backupFilter"
+        />
         <button class="glass-button" @click="addMediaModalOpen = true" :disabled="loading">
-          <Plus :size="16" /> Add Manually
+          <Plus :size="16" aria-hidden="true" /> Add Manually
         </button>
         <button class="glass-button primary" @click="emit('refresh')" :disabled="loading">
-          <RefreshCw :size="16" :class="{ spinning: loading }" />
+          <RefreshCw :size="16" :class="{ spinning: loading }" aria-hidden="true" />
           Refresh
+        </button>
+      </div>
+      <div v-else class="filters-compact">
+        <button type="button" class="glass-button" :aria-label="activeFilterCount ? `Filters, ${activeFilterCount} active` : 'Filters'" @click="filtersOpen = true">
+          <SlidersHorizontal :size="16" aria-hidden="true" /> Filters
+          <span v-if="activeFilterCount" class="filter-count" aria-hidden="true">{{ activeFilterCount }}</span>
+        </button>
+        <button type="button" class="glass-button icon-button" aria-label="Add manually" title="Add manually" @click="addMediaModalOpen = true" :disabled="loading">
+          <Plus :size="18" aria-hidden="true" />
+        </button>
+        <button type="button" class="glass-button primary icon-button" aria-label="Refresh" title="Refresh" @click="emit('refresh')" :disabled="loading">
+          <RefreshCw :size="18" :class="{ spinning: loading }" aria-hidden="true" />
         </button>
       </div>
     </div>
@@ -73,6 +66,7 @@
           :key="item.id"
           :media="item"
           :telegram-view="props.type === 'telegram'"
+          :show-type="props.type === 'telegram' && telegramFilter === 'all'"
           @delete="handleDelete"
           @download-all="handleDownloadAll"
           @download-season="handleDownloadSeason"
@@ -84,6 +78,22 @@
         <div v-if="hasMore" class="spinner"></div>
       </div>
     </template>
+
+    <BaseModal v-if="filtersOpen" title="Filters and sort" sheet @close="filtersOpen = false">
+      <CatalogFilters
+        :type="props.type"
+        stacked
+        v-model:sort-by="sortBy"
+        v-model:telegram-filter="telegramFilter"
+        v-model:presence-filter="presenceFilter"
+        v-model:backup-filter="backupFilter"
+      />
+
+      <template #footer>
+        <button type="button" class="glass-button" :disabled="activeFilterCount === 0" @click="resetFilters">Reset</button>
+        <button type="button" class="glass-button primary" @click="filtersOpen = false">Show {{ computedItems.length }} {{ computedItems.length === 1 ? 'title' : 'titles' }}</button>
+      </template>
+    </BaseModal>
 
     <!-- TMDB Add Media Modal -->
     <BaseModal v-if="addMediaModalOpen" title="Add Movie or Series Manually" @close="addMediaModalOpen = false">
@@ -99,10 +109,7 @@
 <script lang="ts">
 const PAGE_SIZE = 48;
 
-type SortBy = 'latest_added' | 'popular' | 'alphabetical';
-type TelegramFilter = 'all' | 'movies' | 'series';
-type PresenceFilter = 'all' | 'only_telegram' | 'in_jellyfin';
-type BackupFilter = 'all' | 'backed_up' | 'partial' | 'not_backed_up';
+import type { BackupFilter, PresenceFilter, SortBy, TelegramFilter } from '../components/catalog/catalogFilters';
 
 interface ViewState {
   sortBy: SortBy;
@@ -130,7 +137,9 @@ function getViewState(type: string): ViewState {
 <script setup lang="ts">
 import { apiUrl } from '../config';
 import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue';
-import { RefreshCw, AlertCircle, Plus } from 'lucide-vue-next';
+import { RefreshCw, AlertCircle, Plus, SlidersHorizontal } from 'lucide-vue-next';
+import CatalogFilters from '../components/catalog/CatalogFilters.vue';
+import { useIsPhone } from '../composables/useIsPhone';
 import MediaCard from '../components/MediaCard.vue';
 import BaseModal from '../components/BaseModal.vue';
 import TmdbSearchPanel from '../components/tmdb/TmdbSearchPanel.vue';
@@ -160,6 +169,9 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits(['refresh']);
+
+const isPhone = useIsPhone();
+const filtersOpen = ref(false);
 
 const saved = getViewState(props.type);
 const sortBy = ref<SortBy>(saved.sortBy);
@@ -341,6 +353,18 @@ const totalsText = computed(() => {
     ? `${items.length} in Jellyfin, ${backed} backed up, ${partial} partial, ${none} not backed up`
     : `${items.length} in Jellyfin, ${backed} backed up, ${none} not backed up`;
 });
+
+const activeFilterCount = computed(() => {
+  const filters = props.type === 'telegram' ? [telegramFilter.value, presenceFilter.value] : [backupFilter.value];
+  return filters.filter(value => value !== 'all').length + (sortBy.value !== 'latest_added' ? 1 : 0);
+});
+
+const resetFilters = () => {
+  sortBy.value = 'latest_added';
+  telegramFilter.value = 'all';
+  presenceFilter.value = 'all';
+  backupFilter.value = 'all';
+};
 
 const isFiltered = computed(() =>
   !!props.searchQuery?.trim() ||
@@ -611,41 +635,6 @@ const selectTMDBResult = async (result: TmdbSearchResult) => {
   letter-spacing: -0.01em;
 }
 
-.segmented {
-  display: inline-flex;
-  gap: 4px;
-  padding: 4px;
-  background: var(--surface-container-low);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--r-xl);
-}
-
-.segmented button {
-  padding: 6px 14px;
-  border: none;
-  background: transparent;
-  color: var(--on-surface-variant);
-  font-family: 'Geist', 'Inter', sans-serif;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  border-radius: var(--r-lg);
-  cursor: pointer;
-  transition: all 0.2s ease;
-  white-space: nowrap;
-  min-height: 36px;
-}
-
-.segmented button:hover {
-  color: var(--on-surface);
-}
-
-.segmented button.active {
-  background: var(--primary);
-  color: var(--on-primary);
-}
-
 .content-counts {
   display: flex;
   flex-wrap: wrap;
@@ -674,19 +663,42 @@ const selectTMDBResult = async (result: TmdbSearchResult) => {
   white-space: nowrap;
 }
 
-@media (max-width: 768px) {
-  .segmented button {
-    min-height: 44px;
-  }
+.filters-compact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
 
+.filters-compact .glass-button {
+  min-height: 44px;
+  justify-content: center;
+}
+
+.filters-compact .icon-button {
+  width: 44px;
+  padding: 0;
+}
+
+.filters-compact .glass-button:first-child {
+  margin-right: auto;
+}
+
+.filter-count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 0.75rem;
+  line-height: 20px;
+  text-align: center;
+}
+
+@media (max-width: 768px) {
   .content-heading {
     flex: none;
-  }
-
-  .filters {
-    flex: none;
-    flex-wrap: nowrap;
-    justify-content: flex-start;
   }
 }
 
