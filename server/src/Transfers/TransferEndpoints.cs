@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc;
 using Cinegram.Data;
+using Cinegram.Versions;
 using Cinegram.Watch;
 
 namespace Cinegram.Transfers;
@@ -11,6 +12,16 @@ namespace Cinegram.Transfers;
 public static class TransferEndpoints
 {
     public record DownloadEnqueueRequest([property: JsonPropertyName("name_suffix")] string? NameSuffix);
+
+    /// <summary>
+    /// Optional body of the season and series enqueue: <c>version</c> chooses the season's version,
+    /// <c>versions</c> one per season number for a series, and <c>fill_gaps</c> (default true) takes
+    /// the episodes the chosen version lacks from the next version.
+    /// </summary>
+    public record VersionEnqueueRequest(
+        [property: JsonPropertyName("version")] string? Version,
+        [property: JsonPropertyName("versions")] Dictionary<string, string>? Versions,
+        [property: JsonPropertyName("fill_gaps")] bool? FillGaps);
 
     public record UploadEnqueueRequest(
         [property: JsonPropertyName("jellyfin_id")] string? JellyfinId,
@@ -53,13 +64,58 @@ public static class TransferEndpoints
             });
 
         app.MapPost("/downloads/enqueue/series/{seriesId:int}",
-            async (int seriesId, TransferTasks tasks, CancellationToken ct) =>
-                Enqueued(await tasks.EnqueueSeriesAsync(seriesId, ct), count => $"Enqueued {count} collections for series"));
+            async (int seriesId, HttpRequest http, TransferTasks tasks, SeriesVersions versions, CancellationToken ct) =>
+            {
+                const string message = "Enqueued {0} collections for series";
+                VersionEnqueueRequest? request;
+                try
+                {
+                    request = await ReadOptionalJsonAsync<VersionEnqueueRequest>(http, ct);
+                }
+                catch (JsonException)
+                {
+                    return Error(422, "Invalid JSON body");
+                }
+
+                if (request is null)
+                    return Enqueued(await tasks.EnqueueSeriesAsync(seriesId, ct), count => string.Format(message, count));
+
+                var choices = new Dictionary<int, string>();
+                foreach (var (season, key) in request.Versions ?? [])
+                {
+                    if (!int.TryParse(season, out var number))
+                        return Error(422, "versions must be keyed by season number");
+                    choices[number] = key;
+                }
+
+                return await EnqueueVersionsAsync(seriesId, new VersionSelection(null, choices, request.FillGaps ?? true),
+                    tasks, versions, count => string.Format(message, count), ct);
+            });
 
         app.MapPost("/downloads/enqueue/series/{seriesId:int}/season/{seasonNumber:int}",
-            async (int seriesId, int seasonNumber, TransferTasks tasks, CancellationToken ct) =>
-                Enqueued(await tasks.EnqueueSeasonAsync(seriesId, seasonNumber, ct),
-                    count => $"Enqueued {count} collections for season {seasonNumber}"));
+            async (int seriesId, int seasonNumber, HttpRequest http, TransferTasks tasks, SeriesVersions versions,
+                CancellationToken ct) =>
+            {
+                string Message(int count) => $"Enqueued {count} collections for season {seasonNumber}";
+                VersionEnqueueRequest? request;
+                try
+                {
+                    request = await ReadOptionalJsonAsync<VersionEnqueueRequest>(http, ct);
+                }
+                catch (JsonException)
+                {
+                    return Error(422, "Invalid JSON body");
+                }
+
+                if (request is null)
+                    return Enqueued(await tasks.EnqueueSeasonAsync(seriesId, seasonNumber, ct), Message);
+
+                var choices = string.IsNullOrEmpty(request.Version)
+                    ? new Dictionary<int, string>()
+                    : new Dictionary<int, string> { [seasonNumber] = request.Version };
+                return await EnqueueVersionsAsync(seriesId,
+                    new VersionSelection(seasonNumber, choices, request.FillGaps ?? true), tasks, versions, Message, ct);
+            });
 
         app.MapPost("/downloads/enqueue/series/{seriesId:int}/season/{seasonNumber:int}/episode/{episodeNumber:int}",
             async (int seriesId, int seasonNumber, int episodeNumber, TransferTasks tasks, CancellationToken ct) =>
@@ -105,6 +161,26 @@ public static class TransferEndpoints
         using var reader = new StreamReader(http.Body);
         var body = await reader.ReadToEndAsync(ct);
         return string.IsNullOrWhiteSpace(body) ? null : JsonSerializer.Deserialize<T>(body);
+    }
+
+    /// <summary>Queues what the download plan of the chosen versions takes and answers with the plan,
+    /// so the caller sees what was queued and what was left out.</summary>
+    private static async Task<IResult> EnqueueVersionsAsync(int seriesId, VersionSelection selection, TransferTasks tasks,
+        SeriesVersions versions, Func<int, string> message, CancellationToken ct)
+    {
+        var result = await versions.PlanAsync(seriesId, selection, ct);
+        if (result.Value is not { } plan) return VersionEndpoints.Failure(result.Error, result.Season);
+
+        var enqueued = await tasks.EnqueueCollectionsAsync(
+            plan.Seasons.SelectMany(s => s.Collections).Select(c => c.Id), ct);
+        return Json(new
+        {
+            status = "ok",
+            message = message(enqueued.Count),
+            enqueued = enqueued.Count,
+            enqueued_ids = enqueued,
+            plan,
+        });
     }
 
     private static IResult Enqueued(TransferTasks.EnqueueOutcome outcome, Func<int, string> message) =>

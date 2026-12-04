@@ -6,6 +6,7 @@ using Cinegram.Jellyfin;
 using Cinegram.Library;
 using Cinegram.TelegramBot;
 using Cinegram.Transfers;
+using Cinegram.Versions;
 using Cinegram.Watch;
 
 var settings = CinegramSettings.Read(Environment.GetEnvironmentVariable);
@@ -56,6 +57,9 @@ TransferEndpoints.Map(api);
 
 // The library: movies, series, collections, files and TMDB search
 CatalogEndpoints.Map(api);
+
+// Series versions per season, renaming them and the download plan for a chosen version
+VersionEndpoints.Map(api);
 
 // How many episodes of each Jellyfin series have a copy on Telegram
 CoverageEndpoints.Map(api);

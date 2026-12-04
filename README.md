@@ -40,6 +40,7 @@ The server code in `server/src` is grouped by feature, each folder holding its s
 | ---------------- | ----------------------------------------------------------------------------------------- |
 | `Library`        | Movies, series, collections and files (the catalogue), identification, local file probing, maintenance endpoints. |
 | `Transfers`      | Download and upload queues and the Telegram transfers behind them.                        |
+| `Versions`       | Series versions per season and the download plan for a chosen version.                    |
 | `Watch`          | The watched downloads folder: detection, Telegram confirmations and moving into the library. |
 | `TelegramBot`    | Bot commands, callback queries and message handlers, plus the user-account client.        |
 | `Jellyfin`       | Jellyfin API client, the web's read-only proxy and path translation.                     |
@@ -180,6 +181,25 @@ A file removed from disk before you action it is marked as such instead of leavi
 Some series are numbered in a way no online provider recognises: fan edits, re-cuts, compilations, anything whose episode order doesn't match TheTVDB or TMDB. Jellyfin would keep trying to reconcile those files against an unrelated online entry and mislabel them.
 
 Mark such a season as **Local metadata (non-official)** in the web panel (series detail → the season's checkbox) and Cinegram stops relying on the online entry for it: as each episode is downloaded from Telegram, it writes Kodi/Jellyfin-compatible `.nfo` sidecars — `tvshow.nfo` at the series root, `season.nfo` in the season folder, and one `.nfo` per episode file. Episode titles become editable per episode in that same view, and what you type is what ends up in the sidecar and, therefore, in Jellyfin.
+
+## Series versions and downloads
+
+A season often holds the same episodes more than once: a 1080p and a 4K release, a dubbed and a subtitled one. Cinegram groups the collections of each season (specials included) into **versions**:
+
+- Collections with the same quality, codec, audio languages and subtitle languages (compared in lowercase, trimmed, language lists sorted) form one automatic version.
+- A collection with `notes` belongs to the version named by those notes instead, so a version can be named, merged or split by hand.
+- A season pack (a collection attached to the season rather than an episode) is a version of its own.
+- Inside a version, two collections of the same episode with the same name are duplicates, and only the most recent is downloaded. With different names they are parts (e.g. "Part 1" and "Part 2") and all of them are downloaded.
+- A version is labelled with its notes, or else its quality and codec ("Unknown quality" when there is none), with the audio languages added when two versions would otherwise read the same. Versions are listed with the one covering most episodes first, then the higher resolution.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/series/{id}/versions` | Per season: its episode numbers in the catalogue and its versions, each with `key`, `label`, `manual`, `kind` (`episodes` or `pack`), quality, codec, languages, covered `episodes`, `size_bytes` (duplicates left out), `collection_ids`, `duplicate_ids`, `duplicate_count` and per-collection details. |
+| `POST /api/series/{id}/seasons/{n}/versions/rename` | Body `{"key": "...", "label": "..."}`. Writes the label as `notes` on every collection of the version; an empty label clears them, back to automatic grouping. Answers the season's versions. |
+| `PATCH /api/collections/{id}` | Moves one collection to another version by setting its `notes` to that version's label (or to `null` to return it to its automatic version). |
+| `GET /api/series/{id}/download-plan` | Read-only plan. `season=N&version=KEY` plans one season; without `season` it plans the whole series, with `version_N=KEY` choosing season N's version and the first version of each season otherwise. `fill_gaps` (default `true`) takes episodes the chosen version lacks from the next version that has them; with `false` they are listed in `skipped_gaps`. Each season lists the `collections` to queue, `size_bytes`, `already_on_disk` and `already_queued` collection ids (left out), `filled_gaps` (episode and version) and `duplicates_skipped`, with totals for the series. Season packs never fill gaps. |
+| `POST /api/downloads/enqueue/series/{id}/season/{n}` | Without a body, queues every collection of the season, as before. With `{"version": "KEY", "fill_gaps": true}` (both optional) it queues what the plan above takes and answers `message`, `enqueued`, `enqueued_ids` and the `plan`. |
+| `POST /api/downloads/enqueue/series/{id}` | Same for the whole series, with `{"versions": {"2": "KEY"}, "fill_gaps": true}`. Without a body, queues every collection of the series, as before. |
 
 ## Service ports
 
