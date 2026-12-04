@@ -7,23 +7,23 @@
       </div>
       <div class="filters">
         <!-- Type filters for Telegram Library -->
-        <div v-if="props.type === 'telegram'" class="segmented">
-          <button :class="{ active: telegramFilter === 'all' }" @click="telegramFilter = 'all'">All</button>
-          <button :class="{ active: telegramFilter === 'movies' }" @click="telegramFilter = 'movies'">Movies</button>
-          <button :class="{ active: telegramFilter === 'series' }" @click="telegramFilter = 'series'">Series</button>
+        <div v-if="props.type === 'telegram'" class="segmented" role="group" aria-label="Media type">
+          <button type="button" :class="{ active: telegramFilter === 'all' }" :aria-pressed="telegramFilter === 'all'" @click="telegramFilter = 'all'">All</button>
+          <button type="button" :class="{ active: telegramFilter === 'movies' }" :aria-pressed="telegramFilter === 'movies'" @click="telegramFilter = 'movies'">Movies</button>
+          <button type="button" :class="{ active: telegramFilter === 'series' }" :aria-pressed="telegramFilter === 'series'" @click="telegramFilter = 'series'">Series</button>
         </div>
 
         <!-- Backup status filter for Jellyfin libraries -->
-        <div v-if="props.type !== 'telegram'" class="segmented">
-          <button :class="{ active: backupFilter === 'all' }" @click="backupFilter = 'all'">All</button>
-          <button :class="{ active: backupFilter === 'backed_up' }" @click="backupFilter = 'backed_up'">Backed up</button>
-          <button :class="{ active: backupFilter === 'not_backed_up' }" @click="backupFilter = 'not_backed_up'">Not backed up</button>
+        <div v-if="props.type !== 'telegram'" class="segmented" role="group" aria-label="Backup status">
+          <button type="button" :class="{ active: backupFilter === 'all' }" :aria-pressed="backupFilter === 'all'" @click="backupFilter = 'all'">All</button>
+          <button type="button" :class="{ active: backupFilter === 'backed_up' }" :aria-pressed="backupFilter === 'backed_up'" @click="backupFilter = 'backed_up'">Backed up</button>
+          <button type="button" :class="{ active: backupFilter === 'not_backed_up' }" :aria-pressed="backupFilter === 'not_backed_up'" @click="backupFilter = 'not_backed_up'">Not backed up</button>
         </div>
 
-        <div class="segmented">
-          <button :class="{ active: sortBy === 'latest_added' }" @click="sortBy = 'latest_added'">Latest</button>
-          <button :class="{ active: sortBy === 'popular' }" @click="sortBy = 'popular'">Popular</button>
-          <button :class="{ active: sortBy === 'alphabetical' }" @click="sortBy = 'alphabetical'">A-Z</button>
+        <div class="segmented" role="group" aria-label="Sort by">
+          <button type="button" :class="{ active: sortBy === 'latest_added' }" :aria-pressed="sortBy === 'latest_added'" @click="sortBy = 'latest_added'">Latest</button>
+          <button type="button" :class="{ active: sortBy === 'popular' }" :aria-pressed="sortBy === 'popular'" @click="sortBy = 'popular'">Popular</button>
+          <button type="button" :class="{ active: sortBy === 'alphabetical' }" :aria-pressed="sortBy === 'alphabetical'" @click="sortBy = 'alphabetical'">A-Z</button>
         </div>
 
         <button class="glass-button" @click="addMediaModalOpen = true" :disabled="loading">
@@ -510,6 +510,8 @@ const selectTMDBResult = async (result: TmdbSearchResult) => {
   border-radius: var(--r-lg);
   cursor: pointer;
   transition: all 0.2s ease;
+  white-space: nowrap;
+  min-height: 36px;
 }
 
 .segmented button:hover {
@@ -519,6 +521,16 @@ const selectTMDBResult = async (result: TmdbSearchResult) => {
 .segmented button.active {
   background: var(--primary);
   color: var(--on-primary);
+}
+
+.filters .glass-button {
+  white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  .segmented button {
+    min-height: 44px;
+  }
 }
 
 .scroll-sentinel {
