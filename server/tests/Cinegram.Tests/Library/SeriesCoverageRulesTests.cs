@@ -104,15 +104,15 @@ public class SeriesCoverageRulesTests
     }
 
     [Fact]
-    public void Specials_count_like_any_other_season()
+    public void Specials_are_left_out()
     {
         var coverage = Single(
             [Ep(0, 1), Ep(0, 2), Ep(1, 1)],
             Catalogue(seasons: [Season(0, null, Episode(2, WithFiles())), Season(1, [WithFiles()])]));
 
-        Assert.Equal(3, coverage.EpisodesTotal);
-        Assert.Equal(2, coverage.EpisodesBacked);
-        Assert.Equal(["S00E01"], coverage.Missing);
+        Assert.Equal(1, coverage.EpisodesTotal);
+        Assert.Equal(1, coverage.EpisodesBacked);
+        Assert.Empty(coverage.Missing);
     }
 
     [Fact]
