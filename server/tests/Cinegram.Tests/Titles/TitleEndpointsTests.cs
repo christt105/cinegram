@@ -488,6 +488,34 @@ public class TitleEndpointsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Uploaded_check_flags_a_file_of_the_same_size_under_another_name_without_counting_it_as_uploaded()
+    {
+        var (http, db) = await Start();
+        await using (var context = await db.CreateDbContextAsync())
+        {
+            var season = new Season { SeasonNumber = 2, Series = new Series { TmdbId = 105248 } };
+            var episode = new Episode { EpisodeNumber = 1, Season = season };
+            var other = new Movie { TmdbId = 1, Title = "Other" };
+            context.AddRange(
+                new Collection { Episode = episode, Name = "E01", Files = [new TelegramFile { MessageId = 1, Filename = "S2 - 01.mkv", Filesize = 10 }] },
+                new Collection { Movie = other, Name = "x", Files = [new TelegramFile { MessageId = 2, Filename = "Elsewhere.mkv", Filesize = 30 }] });
+            await context.SaveChangesAsync();
+        }
+
+        var response = await http.PostAsJsonAsync("/titles/tv/105248/uploaded", new object[]
+        {
+            new { name = "S02E01 - [1080p].mkv", size = 10 },
+            new { name = "S2 - 01.mkv", size = 10 },
+            new { name = "S02E02 - [1080p].mkv", size = 30 },
+            new { name = "S02E03 - [1080p].mkv" },
+        });
+
+        var checks = (await Json(response)).EnumerateArray().ToList();
+        Assert.Equal([false, true, false, false], checks.Select(c => c.GetProperty("uploaded").GetBoolean()));
+        Assert.Equal([true, false, false, false], checks.Select(c => c.GetProperty("size_match").GetBoolean()));
+    }
+
+    [Fact]
     public async Task Uploaded_check_rejects_files_without_a_name()
     {
         var (http, _) = await Start();
