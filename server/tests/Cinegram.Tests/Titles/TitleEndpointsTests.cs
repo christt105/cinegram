@@ -84,21 +84,31 @@ public class TitleEndpointsTests : IAsyncLifetime
 
     private Func<HttpRequestMessage, Task<HttpResponseMessage>> _tmdbAnswer = null!;
 
-    private RecordingHandler Jellyfin { get; } = new(request =>
+    private const string ShowsMapping = "/media/disco/Series";
+    private const string ShowsDir = "/data/media/Series";
+
+    private string _jellyfinFiles = """{"Items":[]}""";
+    private readonly HashSet<string> _onDisk = new(StringComparer.Ordinal);
+
+    private RecordingHandler Jellyfin { get; }
+
+    private Task<HttpResponseMessage> AnswerJellyfin(HttpRequestMessage request)
     {
         var url = request.RequestUri!.PathAndQuery;
+        if (url.Contains("fields=MediaSources")) return Task.FromResult(RecordingHandler.Json(_jellyfinFiles));
         if (url.Contains("includeItemTypes=Movie"))
             return Task.FromResult(RecordingHandler.Json("""{"Items":[{"Id":"jfmovie1","Name":"Cariño","ProviderIds":{"Tmdb":"603661"}}]}"""));
         if (url.Contains($"ids={JellyfinMovieId}")) return Task.FromResult(RecordingHandler.Json(JellyfinMovie));
         if (url.Contains($"ids={JellyfinSeriesId}")) return Task.FromResult(RecordingHandler.Json(JellyfinSeries));
         if (url.Contains($"parentId={JellyfinSeriesId}")) return Task.FromResult(RecordingHandler.Json(JellyfinSeriesChildren));
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
-    });
+    }
 
     private RecordingHandler Tmdb { get; }
 
     public TitleEndpointsTests()
     {
+        Jellyfin = new RecordingHandler(AnswerJellyfin);
         _tmdbAnswer = request =>
         {
             var path = request.RequestUri!.AbsolutePath;
@@ -133,10 +143,15 @@ public class TitleEndpointsTests : IAsyncLifetime
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddDbContextFactory<CinegramDb>(o => o.UseSqlite(CinegramDb.ConnectionString(path)));
         builder.Services.AddSingleton(sp => new Catalog(sp.GetRequiredService<IDbContextFactory<CinegramDb>>(), null!));
+        var seriesDirectory = new JellyfinSeriesDirectory(withJellyfin ? series : null, () => _now);
+        var movieDirectory = new JellyfinMovieDirectory(jellyfin, () => _now);
+        builder.Services.AddSingleton(sp => new TitleFileLinks(
+            sp.GetRequiredService<IDbContextFactory<CinegramDb>>(), jellyfin, seriesDirectory, movieDirectory,
+            [new PathMapping(ShowsMapping, ShowsDir)], _onDisk.Contains));
         builder.Services.AddSingleton(sp => new TitleInfoReader(
             jellyfin,
-            new JellyfinSeriesDirectory(withJellyfin ? series : null, () => _now),
-            new JellyfinMovieDirectory(jellyfin, () => _now),
+            seriesDirectory,
+            movieDirectory,
             new TmdbTitleClient(new TmdbSettings("key", "es-ES"), Tmdb),
             sp.GetRequiredService<IDbContextFactory<CinegramDb>>(),
             () => _now));
@@ -523,5 +538,95 @@ public class TitleEndpointsTests : IAsyncLifetime
         var response = await http.PostAsJsonAsync("/titles/movie/1/uploaded", new object[] { new { size = 1 } });
 
         Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+    }
+
+    private static async Task<(int Hd, int Uhd)> AddEdgerunnersEpisode(IDbContextFactory<CinegramDb> db, string? uhdPath)
+    {
+        await using var context = await db.CreateDbContextAsync();
+        var season = new Season { SeasonNumber = 2, Series = new Series { TmdbId = 105248 } };
+        var episode = new Episode { EpisodeNumber = 1, Season = season };
+        var hd = new Collection
+        {
+            Episode = episode, Name = "S2 - 01", LocalPath = $"{ShowsDir}/Cyberpunk/Season 02/S02E01 - [1080p].mkv",
+            Files = [new TelegramFile { MessageId = 1, Filename = "S2 - 01.mkv", Filesize = 100 }],
+        };
+        var uhd = new Collection
+        {
+            Episode = episode, Name = "S2 - 01 [4K]", LocalPath = uhdPath,
+            Files = [new TelegramFile { MessageId = 2, Filename = "S2 - 01 [4K].mkv", Filesize = 300 }],
+        };
+        context.AddRange(hd, uhd);
+        await context.SaveChangesAsync();
+        return (hd.Id, uhd.Id);
+    }
+
+    [Fact]
+    public async Task Uploaded_check_pairs_each_file_with_its_collection_by_path_or_by_size_in_the_same_episode()
+    {
+        var (http, db) = await Start();
+        var (hd, uhd) = await AddEdgerunnersEpisode(db, $"{ShowsDir}/Cyberpunk/Season 02/S02E01 - [4K 4k].mkv");
+
+        var response = await http.PostAsJsonAsync("/titles/tv/105248/uploaded", new object[]
+        {
+            new { name = "S02E01 - [1080p].mkv", size = 100, path = $"{ShowsMapping}/Cyberpunk/Season 02/S02E01 - [1080p].mkv", season = 2, episode = 1 },
+            new { name = "S02E01 - [4K].mkv", size = 300, path = $"{ShowsMapping}/Cyberpunk/Season 02/S02E01 - [4K].mkv", season = 2, episode = 1 },
+            new { name = "S02E02 - [4K].mkv", size = 300, path = $"{ShowsMapping}/Cyberpunk/Season 02/S02E02 - [4K].mkv", season = 2, episode = 2 },
+            new { name = "S02E03.mkv", size = 5 },
+        });
+
+        var checks = (await Json(response)).EnumerateArray().ToList();
+        Assert.Equal(["path", "size_episode", "size_title", null], checks.Select(c => c.GetProperty("match").GetString()));
+        Assert.Equal([hd, uhd, (int?)null, null], checks.Select(c => c.GetProperty("collection_id").ValueKind == JsonValueKind.Null
+            ? (int?)null : c.GetProperty("collection_id").GetInt32()));
+        Assert.Equal([false, false, false, false], checks.Select(c => c.GetProperty("uploaded").GetBoolean()));
+        Assert.Equal([true, true, true, false], checks.Select(c => c.GetProperty("size_match").GetBoolean()));
+    }
+
+    [Fact]
+    public async Task Relink_lists_the_change_without_writing_it_and_post_applies_it()
+    {
+        var (http, db) = await Start();
+        var stale = $"{ShowsDir}/Cyberpunk/Season 02/S02E01 - [4K 4k].mkv";
+        var renamed = $"{ShowsDir}/Cyberpunk/Season 02/S02E01 - [4K].mkv";
+        var (_, uhd) = await AddEdgerunnersEpisode(db, stale);
+        _onDisk.Add($"{ShowsDir}/Cyberpunk/Season 02/S02E01 - [1080p].mkv");
+        _onDisk.Add(renamed);
+        _jellyfinFiles = $$"""
+            {"Items":[
+              {"Type":"Episode","ParentIndexNumber":2,"IndexNumber":1,"MediaSources":[
+                {"Path":"{{ShowsMapping}}/Cyberpunk/Season 02/S02E01 - [1080p].mkv","Size":100},
+                {"Path":"{{ShowsMapping}}/Cyberpunk/Season 02/S02E01 - [4K].mkv","Size":300}]},
+              {"Type":"Episode","ParentIndexNumber":2,"IndexNumber":2,"Path":"{{ShowsMapping}}/Cyberpunk/Season 02/S02E02.mkv"}]}
+            """;
+
+        var dry = await Json(await http.GetAsync("/titles/tv/105248/relink"));
+
+        Assert.False(dry.GetProperty("applied").GetBoolean());
+        var change = Assert.Single(dry.GetProperty("changed").EnumerateArray());
+        Assert.Equal(uhd, change.GetProperty("collection_id").GetInt32());
+        Assert.Equal(stale, change.GetProperty("old_path").GetString());
+        Assert.Equal(renamed, change.GetProperty("new_path").GetString());
+        Assert.Empty(dry.GetProperty("unresolved").EnumerateArray());
+        await using (var context = await db.CreateDbContextAsync())
+            Assert.Equal(stale, (await context.Collections.FindAsync(uhd))!.LocalPath);
+
+        var applied = await Json(await http.PostAsync("/titles/tv/105248/relink", null));
+
+        Assert.True(applied.GetProperty("applied").GetBoolean());
+        await using (var context = await db.CreateDbContextAsync())
+            Assert.Equal(renamed, (await context.Collections.FindAsync(uhd))!.LocalPath);
+        var again = await Json(await http.GetAsync("/titles/tv/105248/relink"));
+        Assert.Empty(again.GetProperty("changed").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task Relink_is_404_for_a_title_Jellyfin_does_not_have_or_without_Jellyfin()
+    {
+        var (http, _) = await Start();
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/titles/movie/131631/relink")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/titles/book/1/relink")).StatusCode);
+
+        var (offline, _) = await Start(withJellyfin: false);
+        Assert.Equal(HttpStatusCode.NotFound, (await offline.PostAsync("/titles/tv/105248/relink", null)).StatusCode);
     }
 }

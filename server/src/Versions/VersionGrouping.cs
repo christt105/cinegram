@@ -95,7 +95,7 @@ public static class VersionGrouping
             : members.Select(c => c.EpisodeNumber!.Value).Distinct().Order().ToList();
         var collections = members
             .Select(c => new VersionCollection(c.Id, c.EpisodeNumber, c.Name, c.SizeBytes, duplicates.Contains(c.Id),
-                !string.IsNullOrEmpty(c.LocalPath)))
+                c.LocalExists, !string.IsNullOrEmpty(c.LocalPath) && !c.LocalExists))
             .OrderBy(c => c.EpisodeNumber)
             .ThenBy(c => c.Id)
             .ToList();

@@ -9,8 +9,9 @@ public class VersionGroupingTests
 
     private static VersionCandidate Episode(int episode, string? quality = "1080p", string? codec = "H.264/AVC",
         string? audio = null, string? subs = null, string? notes = null, string? name = null, long size = 100,
-        string? localPath = null, int? id = null) =>
-        new(id ?? _nextId++, episode, name ?? $"E{episode:00}", quality, codec, audio, subs, notes, localPath, size);
+        string? localPath = null, int? id = null, bool exists = true) =>
+        new(id ?? _nextId++, episode, name ?? $"E{episode:00}", quality, codec, audio, subs, notes, localPath, size,
+            localPath is not null && exists);
 
     private static VersionCandidate Pack(string? quality = "1080p", string? notes = null, int? id = null) =>
         new(id ?? _nextId++, null, "Season pack", quality, "H.264/AVC", null, null, notes, null, 1000);
@@ -186,9 +187,10 @@ public class VersionGroupingTests
     [Fact]
     public void Group_ReportsWhichCollectionsAreOnDisk()
     {
-        var version = Assert.Single(VersionGrouping.Group(1, Range(2),
-            [Episode(1, localPath: "/data/media/a.mkv"), Episode(2)]).Versions);
+        var version = Assert.Single(VersionGrouping.Group(1, Range(3),
+            [Episode(1, localPath: "/data/media/a.mkv"), Episode(2), Episode(3, localPath: "/data/media/gone.mkv", exists: false)]).Versions);
 
-        Assert.Equal([true, false], version.Collections.Select(c => c.OnDisk));
+        Assert.Equal([true, false, false], version.Collections.Select(c => c.OnDisk));
+        Assert.Equal([false, false, true], version.Collections.Select(c => c.LocalMissing));
     }
 }

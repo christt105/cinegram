@@ -159,6 +159,37 @@ public class VersionEndpointsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Versions_AndThePlanCountAPathOnDiskOnlyWhenTheFileExists()
+    {
+        var (series, collections) = await Edgerunners();
+        var present = collections[("4K", 1)];
+        var renamed = collections[("4K", 2)];
+        var file = Path.Combine(_dir, "e01 [4K].mkv");
+        await System.IO.File.WriteAllTextAsync(file, "x");
+        await using (var db = await _db.CreateDbContextAsync())
+        {
+            (await db.Collections.FindAsync(present.Id))!.LocalPath = file;
+            (await db.Collections.FindAsync(renamed.Id))!.LocalPath = Path.Combine(_dir, "e02 [4K 4k].mkv");
+            await db.SaveChangesAsync();
+        }
+
+        var season = await Season(series.Id, 2);
+        var rows = season.GetProperty("versions").EnumerateArray().SelectMany(v => v.GetProperty("collections").EnumerateArray())
+            .ToDictionary(c => c.GetProperty("id").GetInt32());
+        Assert.True(rows[present.Id].GetProperty("on_disk").GetBoolean());
+        Assert.False(rows[present.Id].GetProperty("local_missing").GetBoolean());
+        Assert.False(rows[renamed.Id].GetProperty("on_disk").GetBoolean());
+        Assert.True(rows[renamed.Id].GetProperty("local_missing").GetBoolean());
+
+        var plan = await Json(await _http.GetAsync(
+            $"/series/{series.Id}/download-plan?season=2&version={Uri.EscapeDataString(UhdKey)}&fill_gaps=false"));
+        var planned = Assert.Single(plan.GetProperty("seasons").EnumerateArray());
+        Assert.Equal([present.Id], Ints(planned.GetProperty("already_on_disk")));
+        Assert.Contains(renamed.Id, planned.GetProperty("collections").EnumerateArray().Select(c => c.GetProperty("id").GetInt32()));
+        Assert.Equal(1, plan.GetProperty("already_on_disk_count").GetInt32());
+    }
+
+    [Fact]
     public async Task Versions_AnswersNotFoundForAnUnknownSeries() =>
         Assert.Equal("Series not found", await Detail(await _http.GetAsync("/series/999/versions"), HttpStatusCode.NotFound));
 
@@ -262,9 +293,11 @@ public class VersionEndpointsTests : IAsyncLifetime
     {
         var (series, collections) = await Edgerunners();
         var onDisk = collections[("4K", 1)];
+        var file = Path.Combine(_dir, "e01.mkv");
+        await System.IO.File.WriteAllTextAsync(file, "x");
         await using (var db = await _db.CreateDbContextAsync())
         {
-            (await db.Collections.FindAsync(onDisk.Id))!.LocalPath = "/data/media/e01.mkv";
+            (await db.Collections.FindAsync(onDisk.Id))!.LocalPath = file;
             await db.SaveChangesAsync();
         }
         var queuedBefore = collections[("4K", 2)].Id;

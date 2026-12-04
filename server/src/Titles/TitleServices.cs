@@ -21,6 +21,12 @@ public static class TitleServices
             sp.GetRequiredService<JellyfinMovieDirectory>(),
             sp.GetRequiredService<TmdbTitleClient>(),
             sp.GetRequiredService<IDbContextFactory<CinegramDb>>()));
+        services.AddSingleton(sp => new TitleFileLinks(
+            sp.GetRequiredService<IDbContextFactory<CinegramDb>>(),
+            sp.GetService<JellyfinTitleClient>(),
+            sp.GetRequiredService<JellyfinSeriesDirectory>(),
+            sp.GetRequiredService<JellyfinMovieDirectory>(),
+            jellyfin.PathMappings));
         return services;
     }
 }

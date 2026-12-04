@@ -19,7 +19,7 @@ public static class CatalogEndpoints
     public sealed record CollectionOut(
         int Id, string? Name, int? MovieId, int? EpisodeId, int? SeasonId, List<FileOut> Files, string? Quality, string? Codec,
         string? AudioLanguages, string? SubtitleLanguages, string? Tags, string? Notes, string? TechnicalMetadata,
-        string? LocalPath);
+        string? LocalPath, bool LocalExists);
 
     public sealed record EpisodeOut(int Id, int EpisodeNumber, string? Title, List<CollectionOut> Collections);
 
@@ -406,7 +406,10 @@ public static class CatalogEndpoints
 
     public static CollectionOut ToOut(Collection c) => new(
         c.Id, c.Name, c.MovieId, c.EpisodeId, c.SeasonId, c.Files.Select(ToOut).ToList(), c.Quality, c.Codec,
-        c.AudioLanguages, c.SubtitleLanguages, c.Tags, c.Notes, c.TechnicalMetadata, c.LocalPath);
+        c.AudioLanguages, c.SubtitleLanguages, c.Tags, c.Notes, c.TechnicalMetadata, c.LocalPath, LocalExists(c.LocalPath));
+
+    /// <summary>Whether a collection's local path is a file on disk; false when it has none.</summary>
+    public static bool LocalExists(string? localPath) => !string.IsNullOrEmpty(localPath) && File.Exists(localPath);
 
     public static FileOut ToOut(TelegramFile f) =>
         new(f.Id, f.MessageId, f.Filename, f.Filesize, f.MimeType, f.CreatedAt, f.CollectionId);
@@ -429,7 +432,7 @@ public static class CatalogEndpoints
     private static object Row(Collection c) => new
     {
         c.Id, c.Name, c.Quality, c.Codec, c.AudioLanguages, c.SubtitleLanguages, c.Tags, c.Notes, c.TechnicalMetadata,
-        c.LocalPath, c.MovieId, c.SeasonId, c.EpisodeId,
+        c.LocalPath, LocalExists = LocalExists(c.LocalPath), c.MovieId, c.SeasonId, c.EpisodeId,
     };
 
     private static object Row(TelegramFile f) => new
