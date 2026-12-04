@@ -72,7 +72,7 @@ public class CinegramServicesTests : IDisposable
             .ToList();
 
         Assert.Equal(
-            ["Startup", "Telegram", "Downloader", "Uploader", "WatchedFolder", "WatchResume", "Queue", "Heartbeat", "JellyfinBackup"],
+            ["Startup", "Telegram", "Downloader", "Uploader", "WatchedFolder", "WatchResume", "Queue", "UserMessageBackfill", "Heartbeat", "JellyfinBackup"],
             names);
         Assert.NotNull(app.Services.GetRequiredService<PreviewService>());
         Assert.NotNull(app.Services.GetRequiredService<BotDispatcher>());
@@ -194,7 +194,7 @@ public class CinegramServicesTests : IDisposable
 
         Assert.Equal(HealthVerdict.Starting, report.Status);
         Assert.Equal(AccountSession.NotChecked, report.Account!.Session);
-        Assert.Equal(["Downloader", "Uploader", "WatchedFolder", "WatchResume", "Queue", "Heartbeat", "JellyfinBackup"],
+        Assert.Equal(["Downloader", "Uploader", "WatchedFolder", "WatchResume", "Queue", "UserMessageBackfill", "Heartbeat", "JellyfinBackup"],
             report.Loops.Select(l => l.Name));
         Assert.All(report.Loops, l => Assert.Equal(LoopState.Waiting, l.State));
     }

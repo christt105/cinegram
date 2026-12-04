@@ -41,6 +41,7 @@ public class TransferTasksTests : IAsyncLifetime
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddDbContextFactory<CinegramDb>(o => o.UseSqlite(CinegramDb.ConnectionString(path)));
         builder.Services.AddSingleton<TransferCancellation>();
+        builder.Services.AddSingleton<DownloadLiveTracker>();
         builder.Services.AddSingleton<TransferTasks>();
         builder.Services.AddSingleton<SeriesVersions>();
         builder.Services.AddSingleton(new JellyfinSettings(null, null, [new PathMapping("/jellyfin/media", _dir)]));

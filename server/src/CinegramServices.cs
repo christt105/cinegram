@@ -43,6 +43,7 @@ public static class CinegramServices
         });
         services.AddSingleton<WatchedFiles>();
         services.AddSingleton<TransferCancellation>();
+        services.AddSingleton<DownloadLiveTracker>();
         services.AddSingleton<TransferTasks>();
         services.AddSingleton<CatalogIdentifier>();
         services.AddSingleton<Catalog>();
@@ -103,6 +104,8 @@ public static class CinegramServices
         services.AddSingleton<BotHeartbeat>();
         services.AddSingleton<TaskQueue>();
         services.AddSingleton<UploadEchoRegistry>();
+        services.AddSingleton<IBotChatHistory>(sp => sp.GetRequiredService<UserClientService>());
+        services.AddSingleton<UserMessageBackfill>();
         services.AddSingleton<WatchedFileMessageRegistry>();
         services.AddSingleton<PendingActionHandler>();
 
@@ -139,6 +142,8 @@ public static class CinegramServices
         AddLoop(services, "WatchResume", sp => sp.GetRequiredService<WatchNotificationService>().ResumeResolvedAsync,
             runsUntilShutdown: false);
         AddLoop(services, "Queue", sp => sp.GetRequiredService<TaskQueue>().StartProcessing);
+        AddLoop(services, "UserMessageBackfill", sp => sp.GetRequiredService<UserMessageBackfill>().RunAtStartupAsync,
+            runsUntilShutdown: false);
         AddLoop(services, "Heartbeat", sp => sp.GetRequiredService<BotHeartbeat>().RunAsync);
 
         if (settings.JellyfinBackup is { } backupOptions)

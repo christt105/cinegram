@@ -1,4 +1,4 @@
-import type { DownloadTaskRow, TransferDirection, UploadTaskRow } from '../api/cinegram'
+import type { DownloadLive, DownloadTaskRow, TransferDirection, UploadTaskRow } from '../api/cinegram'
 import { formatDate } from './format'
 import { titlePath } from '../api/titles'
 
@@ -126,4 +126,13 @@ export const statusWords: Record<string, string> = {
   uploading: 'Uploading',
   completed: 'Completed',
   failed: 'Failed',
+}
+
+/** The phase label and bar percentage of a running download: bytes while fetching, 7z's percent while extracting. */
+export const liveProgress = (live: DownloadLive) => {
+  if (live.phase === 'extracting') return { label: 'Extracting', percent: live.extract_percent ?? 0 }
+  if (live.phase === 'moving') return { label: 'Moving to library', percent: 100 }
+  const percent = live.bytes_total > 0 ? Math.min(100, Math.floor(live.bytes_done * 100 / live.bytes_total)) : 0
+  const label = live.part_count > 1 ? `Downloading part ${live.part}/${live.part_count}` : 'Downloading'
+  return { label, percent }
 }

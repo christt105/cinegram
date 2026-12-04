@@ -11,7 +11,7 @@ namespace Cinegram.Transfers;
 /// the videos. A move that fails puts back the ones already moved, so a failed task leaves nothing
 /// half placed in the library.
 /// </summary>
-public sealed class DownloadFinisher(LibraryPaths library)
+public sealed class DownloadFinisher(LibraryPaths library, DownloadLiveTracker? live = null)
 {
     public async Task<FinishedDownload> FinishAsync(DownloadJob task, string tempDir, string? ownedPath, CancellationToken ct)
     {
@@ -23,7 +23,8 @@ public sealed class DownloadFinisher(LibraryPaths library)
             Log.Info($"[Downloader] Archive found: {archivePath}. Extracting...");
             var extractDir = Path.Combine(tempDir, "extracted");
             Directory.CreateDirectory(extractDir);
-            await SevenZip.ExtractAsync(archivePath, extractDir, ct);
+            live?.SetExtracting(task.TaskId);
+            await SevenZip.ExtractAsync(archivePath, extractDir, ct, percent => live?.ReportExtraction(task.TaskId, percent));
             Log.Info("[Downloader] Extraction complete.");
         }
 
@@ -39,6 +40,7 @@ public sealed class DownloadFinisher(LibraryPaths library)
         var placements = DownloadPlacementPlanner.Plan(task, videoFiles, library, ownedPath);
 
         ct.ThrowIfCancellationRequested();
+        live?.SetMoving(task.TaskId);
         MoveAll(placements);
 
         foreach (var placement in placements)

@@ -4,6 +4,7 @@ using Cinegram.Backups;
 using Cinegram.Data;
 using Cinegram.Infrastructure;
 using Cinegram.Tmdb;
+using Cinegram.Transfers;
 using Cinegram.Watch;
 
 namespace Cinegram.Library;
@@ -77,6 +78,28 @@ public static class MaintenanceEndpoints
 
             await catalog.DeleteCollectionsAsync(ids, ct);
             return Json(new { status = "ok" });
+        });
+
+        app.MapPost("/maintenance/backfill-user-messages", async (HttpContext http, bool? full, CancellationToken ct) =>
+        {
+            if (http.RequestServices.GetService<UserMessageBackfill>() is not { } backfill)
+                return Error(409, "Telegram is not running");
+
+            var result = await backfill.RunAsync(full ?? false, ct);
+            return result.Outcome switch
+            {
+                BackfillOutcome.NoAccount => Error(409, "No account session"),
+                BackfillOutcome.AlreadyRunning => Error(409, "A backfill pass is already running"),
+                _ => Json(new
+                {
+                    status = "ok",
+                    full = result.Full,
+                    scanned = result.Scanned,
+                    matched = result.Matched,
+                    updated = result.Updated,
+                    stillMissing = result.StillMissing,
+                }),
+            };
         });
 
         app.MapGet("/maintenance/forward-sources", async (Catalog catalog, CancellationToken ct) =>

@@ -122,3 +122,8 @@
   border-radius: 4px;
   overflow-wrap: anywhere;
 }
+
+.task-phase {
+  color: var(--text-primary);
+  font-weight: 600;
+}
