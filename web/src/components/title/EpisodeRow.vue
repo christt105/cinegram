@@ -26,8 +26,23 @@
       </div>
     </div>
 
-    <ul v-if="jellyfinEpisode" class="jf-sources" :aria-label="`${code} in Jellyfin`">
-      <li v-for="ms in sources" :key="ms.Id" class="jf-source">
+    <ul v-if="paired.length || loneSources.length || loneGroups.length" class="file-list" :aria-label="`${code} versions`">
+      <VersionCollectionRow
+        v-for="p in paired"
+        :key="p.group.collection.id"
+        :collection="p.group.collection"
+        :version-label="p.group.label"
+        :context="code"
+        :duplicate="p.group.duplicate"
+        :jellyfin="p.jellyfin"
+        movable
+        @move="emit('move', p.group.collection)"
+        @probe="emit('probe', p.group.collection)"
+        @reidentify="emit('reidentify', p.group.collection)"
+        @edit="emit('edit', p.group.collection)"
+        @changed="emit('changed')"
+      />
+      <li v-for="ms in loneSources" :key="ms.Id" class="jf-source">
         <MonitorPlay :size="14" class="jf-icon" aria-hidden="true" />
         <span v-if="sources.length > 1" class="jf-name">{{ versionName(ms) }}</span>
         <span class="jf-detail">{{ summaryOf(ms) || 'In Jellyfin' }}</span>
@@ -42,12 +57,8 @@
           <UploadCloud :size="14" aria-hidden="true" /> Upload
         </button>
       </li>
-    </ul>
-    <p v-else-if="inJellyfin" class="ep-missing"><MonitorX :size="14" aria-hidden="true" /> Not in Jellyfin</p>
-
-    <ul v-if="groups.length" class="tg-list" :aria-label="`${code} on Telegram`">
       <VersionCollectionRow
-        v-for="g in groups"
+        v-for="g in loneGroups"
         :key="g.collection.id"
         :collection="g.collection"
         :version-label="g.label"
@@ -61,7 +72,8 @@
         @changed="emit('changed')"
       />
     </ul>
-    <p v-else class="ep-missing"><CircleSlash :size="14" aria-hidden="true" /> Not on Telegram</p>
+    <p v-if="!jellyfinEpisode && inJellyfin" class="ep-missing"><MonitorX :size="14" aria-hidden="true" /> Not in Jellyfin</p>
+    <p v-if="!groups.length" class="ep-missing"><CircleSlash :size="14" aria-hidden="true" /> Not on Telegram</p>
   </li>
 </template>
 
@@ -70,15 +82,16 @@ import { computed } from 'vue'
 import { CircleSlash, DownloadCloud, MonitorPlay, MonitorX, UploadCloud } from 'lucide-vue-next'
 import type { CatalogEpisode, TelegramCollection } from '../../api/cinegram'
 import type { SeriesVersion } from '../../api/versions'
-import type { UploadedFileCheck } from '../../api/titles'
+import { PAIRED_MATCHES, type UploadedFileCheck } from '../../api/titles'
 import { versionFromJellyfin, formatDuration } from '../../utils/versions'
 import { formatSize } from '../../utils/format'
 import CopyMark from './CopyMark.vue'
 import VersionCollectionRow from './VersionCollectionRow.vue'
 
 /**
- * One episode of a season: its Jellyfin files with their copy marks, its Telegram collections under
- * their versions, Download in the chosen version and Upload from Jellyfin.
+ * One episode of a season: a Jellyfin file paired with its Telegram collection is one row, the Jellyfin files without a
+ * pair keep their copy mark and Upload, the collections without one stay under their versions. Download takes the
+ * chosen version.
  */
 const props = defineProps<{
   seasonNumber: number
@@ -145,6 +158,30 @@ const groups = computed(() => {
     if (!seen.has(collection.id)) list.push({ collection, label: collection.quality || 'No version', duplicate: false })
   }
   return list
+})
+
+const paired = computed(() => {
+  const byId = new Map(groups.value.map(g => [g.collection.id, g]))
+  const list: { group: (typeof groups.value)[number]; source: any; jellyfin: { fileName: string; summary: string; check: UploadedFileCheck | undefined } }[] = []
+  for (const ms of sources.value) {
+    const check = props.checkOf(ms)
+    const group = check?.collection_id != null && check.match && PAIRED_MATCHES.includes(check.match) ? byId.get(check.collection_id) : undefined
+    if (!group) continue
+    byId.delete(group.collection.id)
+    const fileName = String(ms.Path ?? '').split(/[\\/]/).pop() || versionName(ms)
+    list.push({ group, source: ms, jellyfin: { fileName, summary: summaryOf(ms), check } })
+  }
+  return list
+})
+
+const loneSources = computed(() => {
+  const taken = new Set(paired.value.map(p => p.source))
+  return sources.value.filter(ms => !taken.has(ms))
+})
+
+const loneGroups = computed(() => {
+  const taken = new Set(paired.value.map(p => p.group.collection.id))
+  return groups.value.filter(g => !taken.has(g.collection.id))
 })
 
 const selectedLabel = computed(() => props.versions.find(v => v.key === props.selectedKey)?.label ?? 'this version')
@@ -223,8 +260,7 @@ const download = computed(() => {
 .fallback-note::before {
   content: '· ';
 }
-.jf-sources,
-.tg-list {
+.file-list {
   list-style: none;
   margin: 0;
   padding: 0;

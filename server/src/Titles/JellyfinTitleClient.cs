@@ -59,6 +59,34 @@ public sealed class JellyfinTitleClient : IDisposable
         return document.RootElement.Clone();
     }
 
+    /// <summary>
+    /// The files of a movie (every version) or of every episode of a series, as Jellyfin reports
+    /// their paths. Items without a file are left out.
+    /// </summary>
+    public async Task<IReadOnlyList<TitleFile>> GetFilesAsync(string id, bool series, CancellationToken ct = default)
+    {
+        var query = series
+            ? $"Items?parentId={Uri.EscapeDataString(id)}&recursive=true&includeItemTypes=Episode&fields=MediaSources,Path" +
+              "&enableImages=false&enableUserData=false"
+            : $"Items?ids={Uri.EscapeDataString(id)}&fields=MediaSources,Path&enableImages=false&enableUserData=false";
+        using var document = await GetJsonAsync(query, ct);
+        var files = new List<TitleFile>();
+        foreach (var item in Items(document.RootElement))
+        {
+            int? season = series ? Number(item, "ParentIndexNumber") : null;
+            int? episode = series ? Number(item, "IndexNumber") : null;
+            var sources = item.TryGetProperty("MediaSources", out var list) && list.ValueKind == JsonValueKind.Array
+                ? list.EnumerateArray().ToList()
+                : [];
+            if (sources.Count == 0 && JellyfinTitleMapper.Text(item, "Path") is { } path)
+                files.Add(new TitleFile(path, null, season, episode));
+            foreach (var source in sources)
+                if (JellyfinTitleMapper.Text(source, "Path") is { } sourcePath)
+                    files.Add(new TitleFile(sourcePath, Long(source, "Size"), season, episode));
+        }
+        return files;
+    }
+
     private async Task<JsonDocument> GetJsonAsync(string path, CancellationToken ct)
     {
         using var response = await _http.GetAsync(path, ct);
@@ -71,6 +99,16 @@ public sealed class JellyfinTitleClient : IDisposable
         root.TryGetProperty("Items", out var items) && items.ValueKind == JsonValueKind.Array
             ? items.EnumerateArray()
             : [];
+
+    private static int? Number(JsonElement item, string name) =>
+        item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number)
+            ? number
+            : null;
+
+    private static long? Long(JsonElement item, string name) =>
+        item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number)
+            ? number
+            : null;
 
     private static Dictionary<string, string> ProviderIds(JsonElement item)
     {

@@ -26,6 +26,8 @@ export interface TelegramCollection {
   notes: string | null;
   technical_metadata: string | null;
   local_path: string | null;
+  /** Whether `local_path` is a file on disk; false when it has none. */
+  local_exists?: boolean;
 }
 
 export interface CatalogMovie {

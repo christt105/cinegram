@@ -18,6 +18,8 @@
       <span v-for="part in summaryParts" :key="part">{{ part }}</span>
     </p>
 
+    <slot name="lines" />
+
     <button
       type="button"
       class="details-toggle"

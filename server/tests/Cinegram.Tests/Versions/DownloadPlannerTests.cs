@@ -8,8 +8,9 @@ public class DownloadPlannerTests
     private static int _nextId = 1;
 
     private static VersionCandidate Episode(int episode, string quality, string? localPath = null, string? name = null,
-        int? id = null) =>
-        new(id ?? _nextId++, episode, name ?? $"E{episode:00} {quality}", quality, null, null, null, null, localPath, 10);
+        int? id = null, bool exists = true) =>
+        new(id ?? _nextId++, episode, name ?? $"E{episode:00} {quality}", quality, null, null, null, null, localPath, 10,
+            localPath is not null && exists);
 
     private static IEnumerable<int> Range(int count) => Enumerable.Range(1, count);
 
@@ -112,6 +113,18 @@ public class DownloadPlannerTests
         Assert.Equal([601], plan.AlreadyOnDisk);
         Assert.Equal([602], plan.AlreadyQueued);
         Assert.Equal(10, plan.SizeBytes);
+    }
+
+    [Fact]
+    public void Plan_DownloadsACollectionWhoseLocalPathIsMissingOnDisk()
+    {
+        var season = VersionGrouping.Group(1, Range(2),
+            [Episode(1, "1080p", "/media/renamed.mkv", id: 611, exists: false), Episode(2, "1080p", "/media/e2.mkv", id: 612)]);
+
+        var plan = DownloadPlanner.Plan(season, season.Versions[0], fillGaps: true, new HashSet<int>());
+
+        Assert.Equal([611], plan.Collections.Select(c => c.Id));
+        Assert.Equal([612], plan.AlreadyOnDisk);
     }
 
     [Fact]

@@ -26,13 +26,29 @@
           <p v-else-if="jellyfinError" class="empty-line">{{ jellyfinError }}</p>
           <p v-else-if="!jellyfinSources.length" class="empty-line">Jellyfin has no file for this movie.</p>
           <div v-else class="version-list">
-            <JellyfinVersionCard
-              v-for="ms in jellyfinSources"
-              :key="ms.Id"
-              :source="ms"
-              :check="checkOf(ms)"
-              @upload="uploadItem(jellyfinItem, 'movie', jellyfinSources.length > 1 ? ms.Path : undefined)"
-            />
+            <template v-for="ms in jellyfinSources" :key="ms.Id">
+              <TelegramVersionCard
+                v-if="pairedCollectionOf(ms)"
+                :collection="pairedCollectionOf(ms)!"
+                :jellyfin-source="ms"
+                :check="checkOf(ms)"
+                :selecting="selectingCollectionId === pairedCollectionOf(ms)!.id"
+                :selected-file-ids="selectedFileIds"
+                @toggle-select="toggleSelectMode(pairedCollectionOf(ms)!.id)"
+                @toggle-file="toggleFileSelection"
+                @download="downloadTarget = pairedCollectionOf(ms)!"
+                @probe="probeTarget = pairedCollectionOf(ms)!"
+                @reidentify="reidentifyTarget = pairedCollectionOf(ms)!"
+                @edit="openEdit(pairedCollectionOf(ms)!, null, null)"
+                @changed="reloadCatalog"
+              />
+              <JellyfinVersionCard
+                v-else
+                :source="ms"
+                :check="checkOf(ms)"
+                @upload="uploadItem(jellyfinItem, 'movie', jellyfinSources.length > 1 ? ms.Path : undefined)"
+              />
+            </template>
           </div>
         </section>
 
@@ -43,22 +59,29 @@
           </h2>
           <p v-if="loadingCatalog" class="empty-line" role="status">Loading Telegram versions...</p>
           <p v-else-if="!movieCollections.length" class="empty-line">No copy on Telegram yet.</p>
-          <div v-else class="version-list">
-            <TelegramVersionCard
-              v-for="col in movieCollections"
-              :key="col.id"
-              :collection="col"
-              :selecting="selectingCollectionId === col.id"
-              :selected-file-ids="selectedFileIds"
-              @toggle-select="toggleSelectMode(col.id)"
-              @toggle-file="toggleFileSelection"
-              @download="downloadTarget = col"
-              @probe="probeTarget = col"
-              @reidentify="reidentifyTarget = col"
-              @edit="openEdit(col, null, null)"
-              @changed="reloadCatalog"
-            />
-          </div>
+          <template v-else>
+            <p v-if="pairedMovieIds.size" class="empty-line paired-note">
+              {{ unpairedMovieCollections.length
+                ? `${pairedMovieIds.size} paired with ${pairedMovieIds.size === 1 ? 'its' : 'their'} Jellyfin ${pairedMovieIds.size === 1 ? 'version' : 'versions'} above.`
+                : 'Every copy on Telegram is paired with its Jellyfin version above.' }}
+            </p>
+            <div v-if="unpairedMovieCollections.length" class="version-list">
+              <TelegramVersionCard
+                v-for="col in unpairedMovieCollections"
+                :key="col.id"
+                :collection="col"
+                :selecting="selectingCollectionId === col.id"
+                :selected-file-ids="selectedFileIds"
+                @toggle-select="toggleSelectMode(col.id)"
+                @toggle-file="toggleFileSelection"
+                @download="downloadTarget = col"
+                @probe="probeTarget = col"
+                @reidentify="reidentifyTarget = col"
+                @edit="openEdit(col, null, null)"
+                @changed="reloadCatalog"
+              />
+            </div>
+          </template>
         </section>
       </template>
 
@@ -167,6 +190,15 @@
       @close="showingReidentifyModal = false"
     />
 
+    <RelinkModal
+      v-if="showingRelinkModal"
+      :media-type="mediaType"
+      :tmdb-id="tmdbId"
+      :title="info?.title ?? null"
+      @close="showingRelinkModal = false"
+      @relinked="showingRelinkModal = false; afterRelink()"
+    />
+
     <ReidentifyCollectionModal
       v-if="reidentifyTarget"
       :collection="reidentifyTarget"
@@ -181,13 +213,16 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   CheckCircle, CircleDashed, CircleSlash, Clock, Cloud, DownloadCloud, FolderSync, HardDriveDownload, Image as ImageIcon,
-  Layers, LoaderCircle, MonitorPlay, MonitorX, Search, Send, Trash2
+  Layers, Link2, LoaderCircle, MonitorPlay, MonitorX, Search, Send, Trash2
 } from 'lucide-vue-next'
 import {
   fetchMetadataVocabulary, fetchSeriesCoverage, fetchUploadQueue,
   type MetadataVocabulary, type QueuedUpload, type SeriesCoverage, type TelegramCollection
 } from '../api/cinegram'
-import { checkUploadedFiles, fetchTitle, titlePath, TitleNotFoundError, type TitleInfo, type TitleMediaType, type UploadedFileCheck } from '../api/titles'
+import {
+  checkUploadedFiles, fetchTitle, PAIRED_MATCHES, titlePath, TitleNotFoundError,
+  type TitleInfo, type TitleMediaType, type UploadedFileCheck, type UploadedFileQuery
+} from '../api/titles'
 import { fetchItemDetails } from '../api/jellyfin'
 import { collectionsOf } from '../utils/catalog'
 import { useCatalogItem } from '../composables/useCatalogItem'
@@ -204,6 +239,7 @@ import TitleAbout from '../components/title/TitleAbout.vue'
 import JellyfinVersionCard from '../components/title/JellyfinVersionCard.vue'
 import TelegramVersionCard from '../components/title/TelegramVersionCard.vue'
 import SeriesSeasons from '../components/title/SeriesSeasons.vue'
+import RelinkModal from '../components/title/RelinkModal.vue'
 import type { TitleStatus } from '../components/title/TitleStatus'
 import type { MenuItem } from '../components/menu/menuItem'
 import SeasonDownloadModal from '../components/item-detail/SeasonDownloadModal.vue'
@@ -274,11 +310,28 @@ const coverage = ref<SeriesCoverage | null>(null)
 const uploads = ref<QueuedUpload[]>([])
 
 const fileNameOf = (path: string | null | undefined) => (path ? path.split(/[\\/]/).pop() || '' : '')
-const checkKey = (name: string, size: number | null | undefined) => `${name}|${size ?? ''}`
-const checkOf = (source: any) => checks.value.get(checkKey(fileNameOf(source?.Path), source?.Size))
+const checkKey = (source: any) => source?.Path || `${fileNameOf(source?.Path)}|${source?.Size ?? ''}`
+const checkOf = (source: any) => checks.value.get(checkKey(source))
 
 const jellyfinSources = computed((): any[] => jellyfinItem.value?.MediaSources ?? [])
 const movieCollections = computed(() => movie.value?.collections ?? [])
+
+const pairedMovie = computed(() => {
+  const byId = new Map(movieCollections.value.map(c => [c.id, c]))
+  const paired = new Map<string, TelegramCollection>()
+  for (const ms of jellyfinSources.value) {
+    const check = checkOf(ms)
+    if (check?.collection_id == null || !check.match || !PAIRED_MATCHES.includes(check.match)) continue
+    const collection = byId.get(check.collection_id)
+    if (!collection) continue
+    byId.delete(collection.id)
+    paired.set(checkKey(ms), collection)
+  }
+  return paired
+})
+const pairedCollectionOf = (source: any) => pairedMovie.value.get(checkKey(source))
+const pairedMovieIds = computed(() => new Set([...pairedMovie.value.values()].map(c => c.id)))
+const unpairedMovieCollections = computed(() => movieCollections.value.filter(c => !pairedMovieIds.value.has(c.id)))
 const countLabel = (n: number) => `${n} ${n === 1 ? 'version' : 'versions'}`
 
 const poster = computed(() => {
@@ -322,16 +375,22 @@ const loadJellyfin = async (jellyfinId: string) => {
 }
 
 const loadChecks = async (data: any) => {
-  const sources: any[] = props.mediaType === 'movie'
-    ? data.MediaSources ?? []
-    : (data.seasons ?? []).flatMap((s: any) => (s.episodes ?? []).flatMap((ep: any) => ep.MediaSources?.length ? ep.MediaSources : [ep]))
-  const files = sources
-    .map(ms => ({ name: fileNameOf(ms.Path), size: typeof ms.Size === 'number' ? ms.Size : null }))
-    .filter(f => f.name)
+  const sources: { source: any; episode: any | null }[] = props.mediaType === 'movie'
+    ? (data.MediaSources ?? []).map((ms: any) => ({ source: ms, episode: null }))
+    : (data.seasons ?? []).flatMap((s: any) => (s.episodes ?? []).flatMap((ep: any) =>
+      (ep.MediaSources?.length ? ep.MediaSources : [ep]).map((ms: any) => ({ source: ms, episode: ep }))))
+  const asked = sources.filter(({ source }) => fileNameOf(source.Path))
+  const files: UploadedFileQuery[] = asked.map(({ source, episode }) => ({
+    name: fileNameOf(source.Path),
+    size: typeof source.Size === 'number' ? source.Size : null,
+    path: source.Path ?? null,
+    season: episode?.ParentIndexNumber ?? null,
+    episode: episode?.IndexNumber ?? null,
+  }))
   if (!files.length) return
   try {
     const result = await checkUploadedFiles(props.mediaType, props.tmdbId, files)
-    checks.value = new Map(result.map(c => [checkKey(c.name, c.size), c]))
+    checks.value = new Map(result.map((c, i) => [checkKey(asked[i]!.source), c]))
   } catch (err) {
     console.error(err)
   }
@@ -439,6 +498,12 @@ const showingMoveModal = ref(false)
 const showingNewCollectionModal = ref(false)
 const showingPosterModal = ref(false)
 const showingReidentifyModal = ref(false)
+const showingRelinkModal = ref(false)
+
+const afterRelink = async () => {
+  await reloadCatalog()
+  if (jellyfinItem.value) await loadChecks(jellyfinItem.value)
+}
 
 const openEdit = (collection: TelegramCollection, season: number | null, episode: number | null) => {
   editTarget.value = { collection, season, episode }
@@ -476,6 +541,9 @@ const adminItems = computed((): MenuItem[] => {
       disabled: sendingPreview.value === only.id,
       onSelect: () => sendCollectionPreview(only.id),
     })
+  }
+  if (info.value?.jellyfin_id) {
+    items.push({ label: 'Relink files on disk', icon: Link2, onSelect: () => { showingRelinkModal.value = true } })
   }
   items.push(
     { label: 'Change Poster', icon: ImageIcon, onSelect: () => { showingPosterModal.value = true } },
@@ -527,7 +595,7 @@ const statusLine = computed((): TitleStatus[] => {
       : { text: 'Not in Jellyfin', tone: 'none', icon: MonitorX },
     telegramStatus.value,
   ]
-  if (titleCollections.value.some(c => c.local_path)) list.push({ text: 'On disk', tone: 'good', icon: HardDriveDownload })
+  if (titleCollections.value.some(c => c.local_exists)) list.push({ text: 'On disk', tone: 'good', icon: HardDriveDownload })
 
   const downloads = titleCollections.value
     .map(c => activity.byCollection.value.get(c.id))
@@ -588,6 +656,9 @@ const statusLine = computed((): TitleStatus[] => {
 .empty-line {
   margin: 0;
   color: var(--on-surface-variant);
+}
+.paired-note {
+  margin-bottom: 0.9rem;
 }
 .error-state {
   padding: 1rem;

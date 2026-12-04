@@ -1,12 +1,14 @@
 using Microsoft.EntityFrameworkCore;
 using Cinegram.Data;
+using Cinegram.Library;
 using Cinegram.Transfers;
 
 namespace Cinegram.Versions;
 
 /// <summary>
 /// The versions of a series read from the catalogue, renaming them, and the download plan for a
-/// chosen version per season. Only collections with files take part, as only those can download.
+/// chosen version per season. Only collections with files take part, as only those can download, and
+/// a collection is on disk only when its local path is a file that exists.
 /// </summary>
 public class SeriesVersions(IDbContextFactory<CinegramDb> dbFactory)
 {
@@ -94,7 +96,7 @@ public class SeriesVersions(IDbContextFactory<CinegramDb> dbFactory)
             {
                 SeasonId = c.Episode!.SeasonId,
                 Candidate = new VersionCandidate(c.Id, c.Episode.EpisodeNumber, c.Name, c.Quality, c.Codec,
-                    c.AudioLanguages, c.SubtitleLanguages, c.Notes, c.LocalPath, c.Files.Sum(f => f.Filesize)),
+                    c.AudioLanguages, c.SubtitleLanguages, c.Notes, c.LocalPath, c.Files.Sum(f => f.Filesize), false),
             })
             .ToListAsync(ct);
         var packs = await db.Collections.AsNoTracking()
@@ -103,10 +105,11 @@ public class SeriesVersions(IDbContextFactory<CinegramDb> dbFactory)
             {
                 SeasonId = c.SeasonId!.Value,
                 Candidate = new VersionCandidate(c.Id, null, c.Name, c.Quality, c.Codec,
-                    c.AudioLanguages, c.SubtitleLanguages, c.Notes, c.LocalPath, c.Files.Sum(f => f.Filesize)),
+                    c.AudioLanguages, c.SubtitleLanguages, c.Notes, c.LocalPath, c.Files.Sum(f => f.Filesize), false),
             })
             .ToListAsync(ct);
-        var bySeason = episodeCollections.Concat(packs).ToLookup(c => c.SeasonId, c => c.Candidate);
+        var bySeason = episodeCollections.Concat(packs).ToLookup(c => c.SeasonId,
+            c => c.Candidate.LocalPath is null ? c.Candidate : c.Candidate with { LocalExists = CatalogEndpoints.LocalExists(c.Candidate.LocalPath) });
 
         return seasons
             .GroupBy(s => s.SeasonNumber)
