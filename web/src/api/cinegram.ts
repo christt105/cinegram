@@ -409,3 +409,19 @@ export async function enqueueSeasonDownload(seriesId: number | string, seasonNum
   if (!res.ok) throw new Error(`Enqueue failed (${res.status})`);
   return res.json();
 }
+
+/** Where the catalogue's files were forwarded from, with their count and total size. */
+export interface ForwardSource {
+  type: 'channel' | 'user' | 'unknown' | string;
+  source_id: string | null;
+  name: string;
+  files: number;
+  size: number;
+  public: boolean;
+}
+
+export const fetchForwardSources = async () =>
+  (await getJson<{ sources: ForwardSource[] }>('/maintenance/forward-sources', 'Forward sources')).sources;
+
+/** The database file, as `GET /maintenance/backup` downloads it. */
+export const databaseBackupUrl = `${apiUrl}/maintenance/backup`;
