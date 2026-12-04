@@ -10,7 +10,8 @@ namespace Cinegram.Transfers;
 /// history, each with its size, queue position and the page it links to.
 /// </summary>
 public class TransferListing(
-    IDbContextFactory<CinegramDb> dbFactory, JellyfinSettings jellyfin, JellyfinSeriesDirectory seriesDirectory)
+    IDbContextFactory<CinegramDb> dbFactory, JellyfinSettings jellyfin, JellyfinSeriesDirectory seriesDirectory,
+    DownloadLiveTracker live)
 {
     private static readonly string[] ActiveDownloadStatuses = ["pending", "downloading"];
     private static readonly string[] ActiveUploadStatuses = ["pending", "uploading"];
@@ -64,7 +65,7 @@ public class TransferListing(
         return ids.Select((id, index) => (id, index)).ToDictionary(p => p.id, p => p.index + 1);
     }
 
-    private static DownloadTaskView ToView(
+    private DownloadTaskView ToView(
         DownloadTask task, Collection? collection, Dictionary<int, long> sizes, Dictionary<int, int> positions)
     {
         var view = new DownloadTaskView
@@ -78,6 +79,7 @@ public class TransferListing(
             CreatedAt = task.CreatedAt,
             CompletedAt = task.CompletedAt,
             QueuePosition = positions.TryGetValue(task.Id, out var position) ? position : null,
+            Live = task.Status == "downloading" ? DownloadLiveView.From(live.Get(task.Id)) : null,
         };
         if (collection is null) return view;
 
