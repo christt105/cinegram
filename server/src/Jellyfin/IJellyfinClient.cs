@@ -3,13 +3,17 @@ using System.Text.Json;
 namespace Cinegram.Jellyfin;
 
 /// <summary>
-/// The three Jellyfin calls forcing an identification needs, behind an interface so
-/// <see cref="JellyfinSeriesIdentifier"/> can be tested without a server.
+/// The Jellyfin calls forcing an identification and measuring backup coverage need, behind an
+/// interface so <see cref="JellyfinSeriesIdentifier"/> and the coverage report can be tested
+/// without a server.
 /// </summary>
 public interface IJellyfinClient
 {
     /// <summary>Every Series item in the libraries, with its path and provider ids.</summary>
     Task<IReadOnlyList<JellyfinItem>> GetSeriesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Every Episode item in the libraries, virtual placeholders included.</summary>
+    Task<IReadOnlyList<JellyfinEpisode>> GetEpisodesAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Resolves a TMDB id into the RemoteSearchResult Jellyfin would have picked itself. Passing

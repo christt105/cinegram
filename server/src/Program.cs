@@ -57,6 +57,9 @@ TransferEndpoints.Map(api);
 // The library: movies, series, collections, files and TMDB search
 CatalogEndpoints.Map(api);
 
+// How many episodes of each Jellyfin series have a copy on Telegram
+CoverageEndpoints.Map(api);
+
 // Database backup, orphaned collections and the forward-origin exposure report
 MaintenanceEndpoints.Map(api);
 
