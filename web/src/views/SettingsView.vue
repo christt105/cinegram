@@ -230,15 +230,7 @@ const openIdentifyModal = (orphan: any) => {
   activeOrphanId.value = orphan.id;
   activeOrphanName.value = orphan.name;
   
-  // Clean up name for search query (remove tags like [1080p], .zip, etc.)
-  let cleanQuery = orphan.name
-    .replace(/\[.*?\]/g, "")
-    .replace(/\(.*?\)/g, "")
-    .replace(/\.(zip|7z|rar|mkv|mp4|avi)$/i, "")
-    .replace(/[-_]+/g, " ")
-    .trim();
-    
-  searchQuery.value = cleanQuery;
+  searchQuery.value = orphan.search_query || orphan.name || "";
   searchModalOpen.value = true;
 };
 

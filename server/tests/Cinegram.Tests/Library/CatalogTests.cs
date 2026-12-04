@@ -1209,6 +1209,16 @@ public class CatalogTests : IAsyncLifetime
         Assert.Equal(old.Id, again.MovieId);
     }
 
+    [Fact]
+    public async Task Orphans_carry_a_search_query_parsed_from_their_first_file()
+    {
+        await Upload("Vaiana.2016.1080p.zqx.mkv");
+
+        var body = Assert.Single((await Json(await _http.GetAsync("/maintenance/orphans"))).EnumerateArray());
+
+        Assert.Equal("Vaiana", body.GetProperty("search_query").GetString());
+    }
+
     // Re-identifying a collection
 
     [Fact]

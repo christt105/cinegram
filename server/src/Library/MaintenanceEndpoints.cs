@@ -14,7 +14,10 @@ public static class MaintenanceEndpoints
 {
     public sealed record OrphanFileOut(int Id, string Filename, long Filesize);
 
-    public sealed record OrphanOut(int Id, string? Name, string? Quality, int FilesCount, List<OrphanFileOut> Files);
+    /// <summary><see cref="SearchQuery"/> is the title the release-name parser reads from the
+    /// first file's name, to seed a TMDB search.</summary>
+    public sealed record OrphanOut(
+        int Id, string? Name, string? Quality, int FilesCount, List<OrphanFileOut> Files, string SearchQuery);
 
     public sealed record BatchResult(int CollectionId, string Status, string? Error = null);
 
@@ -41,7 +44,8 @@ public static class MaintenanceEndpoints
 
         app.MapGet("/maintenance/orphans", async (Catalog catalog, CancellationToken ct) =>
             Json((await catalog.ListOrphansAsync(ct)).Select(c => new OrphanOut(c.Id, c.Name, c.Quality, c.Files.Count,
-                c.Files.Select(f => new OrphanFileOut(f.Id, f.Filename, f.Filesize)).ToList()))));
+                c.Files.Select(f => new OrphanFileOut(f.Id, f.Filename, f.Filesize)).ToList(),
+                ReleaseNameParser.Parse(c.Files.OrderBy(f => f.Id).FirstOrDefault()?.Filename ?? c.Name ?? "").CleanName))));
 
         app.MapPost("/maintenance/identify-batch", async ([FromBody] BatchRequest? request, CatalogIdentifier identifier,
             CancellationToken ct) =>
