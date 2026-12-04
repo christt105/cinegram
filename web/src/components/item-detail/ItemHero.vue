@@ -48,6 +48,9 @@ import { ref, computed } from 'vue'
 import { Copy, Check, FolderSync, FolderOpen, Search, Image as ImageIcon, Trash2 } from 'lucide-vue-next'
 import { copyText } from '../../utils/clipboard'
 import type { CatalogItem } from '../../api/cinegram'
+import { useNotifications } from '../../composables/useNotifications'
+
+const notify = useNotifications()
 
 const props = defineProps<{
   item: CatalogItem
@@ -70,7 +73,7 @@ const copied = ref(false)
 const copyTmdbId = () => {
   if (!props.item.tmdb_id) return
   if (!copyText(props.item.tmdb_id.toString())) {
-    alert("Could not copy. Please copy it manually.")
+    notify.error("Could not copy. Please copy it manually.")
     return
   }
   copied.value = true

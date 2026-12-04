@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <div ref="overlay" class="modal-overlay" @mousedown.self="pressedOnBackdrop = true" @click.self="closeFromBackdrop">
-      <div ref="panel" class="modal-panel" role="dialog" aria-modal="true" :aria-labelledby="titleId" :style="{ maxWidth }" @mousedown="pressedOnBackdrop = false">
+      <div ref="panel" class="modal-panel" :role="role" aria-modal="true" :aria-labelledby="titleId" :aria-describedby="describedby ?? undefined" :style="{ maxWidth }" @mousedown="pressedOnBackdrop = false">
         <div class="modal-header">
           <div>
             <h2 :id="titleId" ref="heading" tabindex="-1">{{ title }}</h2>
@@ -44,7 +44,7 @@ function syncInert() {
   const top = openModals[openModals.length - 1]?.overlay
   if (!top) return
   for (const el of Array.from(document.body.children)) {
-    if (el === top || el.hasAttribute('inert')) continue
+    if (el === top || el.hasAttribute('inert') || el.hasAttribute('data-live-region')) continue
     el.setAttribute('inert', '')
     inertedByModals.add(el)
   }
@@ -55,14 +55,19 @@ function syncInert() {
 import { ref, useId, onMounted, onBeforeUnmount } from 'vue'
 import { X } from 'lucide-vue-next'
 
-/** Overlay, panel, header with title, subtitle and close button, and a footer slot for the actions. Closes on Escape and on a click on the backdrop. Moves focus into the dialog, keeps Tab inside the top-most one, makes the rest of the page inert and gives focus back to the opener on close. */
+/** Overlay, panel, header with title, subtitle and close button, and a footer slot for the actions. Closes on Escape and on a click on the backdrop. Moves focus into the dialog, keeps Tab inside the top-most one, makes the rest of the page inert (except live regions marked `data-live-region`) and gives focus back to the opener on close. */
 withDefaults(defineProps<{
   title: string
   subtitle?: string | null
   maxWidth?: string
+  role?: 'dialog' | 'alertdialog'
+  /** Id of the element that describes the dialog. */
+  describedby?: string | null
 }>(), {
   subtitle: null,
-  maxWidth: '600px'
+  maxWidth: '600px',
+  role: 'dialog',
+  describedby: null
 })
 
 const emit = defineEmits<{

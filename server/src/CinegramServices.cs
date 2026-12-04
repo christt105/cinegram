@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Telegram.Bot.Types.Enums;
 using Cinegram.Backups;
 using Cinegram.Data;
+using Cinegram.Health;
 using Cinegram.Infrastructure;
 using Cinegram.Jellyfin;
 using Cinegram.Library;
@@ -45,6 +46,8 @@ public static class CinegramServices
         services.AddSingleton<Catalog>();
         services.AddSingleton<DatabaseBackup>();
         services.AddSingleton(sp => new JellyfinProxy(sp.GetRequiredService<JellyfinSettings>()));
+        services.AddSingleton(sp => new JellyfinStatusCheck(sp.GetRequiredService<JellyfinSettings>()));
+        services.AddSingleton<SystemStatus>();
         services.AddHostedService<StartupChecks>();
         return services;
     }

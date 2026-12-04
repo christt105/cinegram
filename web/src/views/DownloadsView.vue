@@ -91,7 +91,7 @@
       :target-row="correctTarget"
       :selected-count="selectedIds.size"
       @close="correcting = false"
-      @corrected="correcting = false; fetchFiles()"
+      @corrected="correcting = false; fetchFiles(); refreshStatus()"
       @batch-select="applyBatchCorrection"
     />
   </div>
@@ -105,6 +105,13 @@ import { useWatchedFiles, guessLabel } from '../composables/useWatchedFiles';
 import type { TmdbSearchResult } from '../composables/useTmdbSearch';
 import WatchedFileCard from '../components/downloads/WatchedFileCard.vue';
 import CorrectIdentityModal from '../components/downloads/CorrectIdentityModal.vue';
+import { useNotifications } from '../composables/useNotifications';
+import { useConfirm } from '../composables/useConfirm';
+import { useSystemStatus } from '../composables/useSystemStatus';
+
+const notify = useNotifications();
+const ask = useConfirm();
+const { refresh: refreshStatus } = useSystemStatus();
 
 const {
   files,
@@ -144,19 +151,20 @@ const clearSelection = () => {
 
 const confirmRow = async (row: WatchedFile) => {
   if (!row.guess_tmdb_id) return;
-  if (!confirm(`Move "${row.filename}" into the library as "${guessLabel(row)}"?`)) return;
+  if (!(await ask({ title: 'Move into the library', message: `Move "${row.filename}" into the library as "${guessLabel(row)}"?`, confirmLabel: 'Move' }))) return;
   try {
     await confirmWatchedFile(row.id, row.guess_tmdb_id, row.guess_season, row.guess_episode);
     await fetchFiles();
+    refreshStatus();
   } catch (err) {
     console.error(err);
-    alert(`Failed to confirm ${row.filename}.`);
+    notify.error(`Failed to confirm ${row.filename}.`);
   }
 };
 
 const confirmSelected = async () => {
   const count = selectedIds.value.size;
-  if (!confirm(`Move ${count} selected file(s) into the library?`)) return;
+  if (!(await ask({ title: 'Move into the library', message: `Move ${count} selected file(s) into the library?`, confirmLabel: 'Move' }))) return;
 
   isBatchActing.value = true;
   const targets = files.value.filter(f => selectedIds.value.has(f.id));
@@ -180,13 +188,14 @@ const confirmSelected = async () => {
     isBatchActing.value = false;
     clearSelection();
     await fetchFiles();
+    refreshStatus();
   }
 
   if (skipped.length || failed.length) {
     const parts: string[] = [];
     if (skipped.length) parts.push(`No TMDB guess, skipped: ${skipped.join(', ')}`);
     if (failed.length) parts.push(`Failed to confirm: ${failed.join(', ')}`);
-    alert(parts.join('\n'));
+    notify.error(parts.join('\n'));
   }
 };
 
@@ -222,10 +231,11 @@ const applyBatchCorrection = async (result: TmdbSearchResult) => {
     isBatchActing.value = false;
     clearSelection();
     await fetchFiles();
+    refreshStatus();
   }
 
   if (failed.length) {
-    alert(`Failed to correct: ${failed.join(', ')}`);
+    notify.error(`Failed to correct: ${failed.join(', ')}`);
   }
 };
 </script>

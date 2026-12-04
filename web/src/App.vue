@@ -11,35 +11,46 @@
 
       <nav class="nav-menu">
         <router-link to="/movies" class="nav-item" active-class="active">
-          <Film :size="20" />
-          <span>Movies</span>
+          <span class="nav-icon"><Film :size="20" aria-hidden="true" /></span>
+          <span class="nav-text">Movies</span>
         </router-link>
         <router-link to="/series" class="nav-item" active-class="active">
-          <Tv :size="20" />
-          <span>Series</span>
+          <span class="nav-icon"><Tv :size="20" aria-hidden="true" /></span>
+          <span class="nav-text">Series</span>
         </router-link>
         <router-link to="/telegram" class="nav-item" active-class="active">
-          <Send :size="20" />
-          <span>Telegram Library</span>
+          <span class="nav-icon"><Send :size="20" aria-hidden="true" /></span>
+          <span class="nav-text">Telegram Library</span>
         </router-link>
         <router-link to="/queue" class="nav-item" active-class="active">
-          <List :size="20" />
-          <span>Transfers</span>
+          <span class="nav-icon">
+            <List :size="20" aria-hidden="true" />
+            <span v-if="failedTransfers" class="nav-marker tone-bad" aria-hidden="true"></span>
+          </span>
+          <span class="nav-text">Transfers<span v-if="transfersExtra" class="sr-only">{{ transfersExtra }}</span></span>
+          <span v-if="activeTransfers" class="nav-count" aria-hidden="true">{{ activeTransfers }}</span>
         </router-link>
         <router-link to="/downloads" class="nav-item" active-class="active">
-          <FolderDown :size="20" />
-          <span>Downloads</span>
+          <span class="nav-icon">
+            <FolderDown :size="20" aria-hidden="true" />
+          </span>
+          <span class="nav-text">Downloads<span v-if="pendingDownloads" class="sr-only">, {{ pendingDownloads }} pending</span></span>
+          <span v-if="pendingDownloads" class="nav-count" aria-hidden="true">{{ pendingDownloads }}</span>
         </router-link>
-        <router-link to="/settings" class="nav-item" active-class="active">
-          <Settings :size="20" />
-          <span>Settings</span>
+        <router-link to="/system" class="nav-item" active-class="active">
+          <span class="nav-icon">
+            <Activity :size="20" aria-hidden="true" />
+            <span v-if="verdict" class="nav-marker nav-verdict" :class="`tone-${verdict.tone}`" aria-hidden="true"></span>
+          </span>
+          <span class="nav-text">System<span v-if="systemExtra" class="sr-only">{{ systemExtra }}</span></span>
+          <span v-if="anomalies" class="nav-count" aria-hidden="true">{{ anomalies }}</span>
         </router-link>
       </nav>
 
-      <div class="server-status">
-        <div class="status-indicator"></div>
-        <span>Connected to Jellyfin &amp; Cinegram</span>
-      </div>
+      <router-link :to="{ path: '/system', hash: '#health' }" class="server-status" :class="`tone-${verdict?.tone ?? 'muted'}`">
+        <span class="status-indicator" aria-hidden="true"></span>
+        <span><span class="sr-only">System status: </span>{{ verdict?.text ?? 'Checking status…' }}</span>
+      </router-link>
 
       <a
         class="sidebar-footer"
@@ -73,16 +84,53 @@
     </main>
 
     <ScrollToTop :target="mainContent" />
+    <ToastRegion />
+    <ConfirmDialog
+      v-if="confirmApi.pending.value"
+      :key="confirmApi.pending.value.id"
+      v-bind="confirmApi.pending.value"
+      @settle="confirmApi.settle"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { Film, Tv, Send, Settings, Search, List, Github, FolderDown } from 'lucide-vue-next';
+import { Film, Tv, Send, Activity, Search, List, Github, FolderDown } from 'lucide-vue-next';
 import { onMounted, ref, computed, nextTick } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useJellyfin } from './api/jellyfin';
 import { useCatalog } from './api/cinegram';
 import ScrollToTop from './components/ScrollToTop.vue';
+import ToastRegion from './components/ToastRegion.vue';
+import ConfirmDialog from './components/ConfirmDialog.vue';
+import { provideSystemStatus } from './composables/useSystemStatus';
+import { provideNotifications } from './composables/useNotifications';
+import { provideConfirm } from './composables/useConfirm';
+
+const { status, verdict } = provideSystemStatus();
+provideNotifications();
+const confirmApi = provideConfirm();
+
+const pendingDownloads = computed(() => status.value?.watched_pending ?? 0);
+const activeTransfers = computed(() => {
+  const s = status.value;
+  return s ? s.downloads.running + s.downloads.queued + s.uploads.running + s.uploads.queued : 0;
+});
+const failedTransfers = computed(() => {
+  const s = status.value;
+  return s ? s.downloads.failed + s.uploads.failed : 0;
+});
+const anomalies = computed(() => status.value?.orphans ?? 0);
+
+const extra = (parts: string[]) => parts.map(part => `, ${part}`).join('');
+const transfersExtra = computed(() => extra([
+  ...(activeTransfers.value ? [`${activeTransfers.value} active`] : []),
+  ...(failedTransfers.value ? [`${failedTransfers.value} failed`] : []),
+]));
+const systemExtra = computed(() => extra([
+  ...(verdict.value ? [verdict.value.text] : []),
+  ...(anomalies.value ? [`${anomalies.value} ${anomalies.value === 1 ? 'anomaly' : 'anomalies'}`] : []),
+]));
 
 const searchQuery = ref('');
 
@@ -217,6 +265,43 @@ onMounted(() => {
   font-weight: 700;
 }
 
+.nav-icon {
+  position: relative;
+  display: inline-flex;
+}
+
+.nav-count {
+  margin-left: auto;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+
+.nav-marker {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--surface);
+}
+
+.nav-marker.tone-good { background: var(--success); }
+.nav-marker.tone-warn { background: var(--warning); }
+.nav-marker.tone-bad { background: var(--error); }
+
+.nav-verdict {
+  display: none;
+}
+
 .server-status {
   display: flex;
   align-items: center;
@@ -227,6 +312,13 @@ onMounted(() => {
   border: 1px solid var(--glass-border);
   font-size: 0.8rem;
   color: var(--on-surface-variant);
+  text-decoration: none;
+  transition: border-color 0.2s ease;
+}
+
+.server-status:hover {
+  border-color: var(--glass-border-hover);
+  color: var(--on-surface);
 }
 
 .status-indicator {
@@ -234,9 +326,12 @@ onMounted(() => {
   height: 8px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: var(--success);
-  box-shadow: 0 0 10px var(--success);
+  background: var(--outline);
 }
+
+.server-status.tone-good .status-indicator { background: var(--success); box-shadow: 0 0 10px var(--success); }
+.server-status.tone-warn .status-indicator { background: var(--warning); box-shadow: 0 0 10px var(--warning); }
+.server-status.tone-bad .status-indicator { background: var(--error); box-shadow: 0 0 10px var(--error); }
 
 .sidebar-footer {
   display: flex;
@@ -436,6 +531,10 @@ onMounted(() => {
   color: var(--error);
 }
 
+.warning-text {
+  color: var(--warning);
+}
+
 /* Mobile Responsive Layout */
 @media (max-width: 768px) {
   .dashboard {
@@ -474,11 +573,34 @@ onMounted(() => {
   .nav-item {
     flex-direction: column;
     gap: 4px;
-    padding: 8px;
+    padding: 8px 2px;
+    flex: 1 1 0;
+    min-width: 44px;
+    text-align: center;
   }
 
-  .nav-item span {
+  .nav-item .nav-text {
     font-size: 0.62rem;
+    display: block;
+  }
+
+  .nav-count {
+    position: absolute;
+    top: -6px;
+    left: calc(50% + 4px);
+    margin-left: 0;
+  }
+
+  .nav-item {
+    position: relative;
+  }
+
+  .nav-marker {
+    right: auto;
+    left: -5px;
+  }
+
+  .nav-verdict {
     display: block;
   }
 

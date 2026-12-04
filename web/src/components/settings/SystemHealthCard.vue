@@ -1,7 +1,7 @@
 <template>
-  <div class="glass-panel settings-card health-card">
+  <section id="health" class="glass-panel settings-card health-card" aria-labelledby="health-title">
     <div class="health-header">
-      <h2>Bot Status</h2>
+      <h2 id="health-title">Health</h2>
       <span v-if="report" class="badge" :class="`tone-${verdictTone[report.status]}`">{{ verdictLabel[report.status] }}</span>
     </div>
 
@@ -14,27 +14,45 @@
       </ul>
 
       <div class="status-row">
-        <span class="label">Telegram bot</span>
-        <span class="value" :class="`tone-${botTone}`" :title="lastAnswerTitle">{{ botLabel }}</span>
+        <div class="status-main">
+          <span class="label">Telegram bot</span>
+          <span class="value" :class="`tone-${botTone}`">{{ botLabel }}</span>
+        </div>
+        <p class="status-detail">{{ botDetail }}</p>
       </div>
       <div v-if="report.account" class="status-row">
-        <span class="label">Account session</span>
-        <span class="value" :class="`tone-${accountTone[report.account.session]}`">{{ accountLabel }}</span>
+        <div class="status-main">
+          <span class="label">Account session</span>
+          <span class="value" :class="`tone-${accountTone[report.account.session]}`">{{ accountLabel }}</span>
+        </div>
+        <p v-if="report.account.problem" class="status-detail">{{ report.account.problem }}</p>
       </div>
-      <div v-for="loop in report.loops" :key="loop.name" class="status-row" :title="loop.problem ?? undefined">
-        <span class="label">{{ loopLabel[loop.name] ?? loop.name }}</span>
-        <span class="value" :class="`tone-${loopTone[loop.state]}`">{{ loopStateLabel[loop.state] }}</span>
+      <div class="status-row">
+        <div class="status-main">
+          <span class="label">Jellyfin</span>
+          <span class="value" :class="`tone-${jellyfinTone}`">{{ jellyfinLabel }}</span>
+        </div>
+        <p v-if="jellyfin?.error" class="status-detail">{{ jellyfin.error }}</p>
+      </div>
+      <div v-for="loop in report.loops" :key="loop.name" class="status-row">
+        <div class="status-main">
+          <span class="label">{{ loopLabel[loop.name] ?? loop.name }}</span>
+          <span class="value" :class="`tone-${loopTone[loop.state]}`">{{ loopStateLabel[loop.state] }}</span>
+        </div>
+        <p class="status-detail">{{ loopDetail(loop) }}</p>
       </div>
     </template>
     <p v-else-if="!error" class="label">Loading…</p>
-  </div>
+  </section>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { fetchHealth } from '../../api/cinegram';
-import type { AccountSession, BotState, HealthReport, HealthVerdict, LoopState } from '../../api/cinegram';
+import type { AccountSession, BotState, HealthVerdict, LoopState } from '../../api/cinegram';
+import { loopLabel, useSystemStatus } from '../../composables/useSystemStatus';
+import { formatSince } from '../../utils/format';
 
+/** The bot, the account, Jellyfin and every loop, from the app-wide status poll. Problems are written under their row. */
 type Tone = 'good' | 'warn' | 'bad' | 'muted';
 
 const verdictLabel: Record<HealthVerdict, string> = {
@@ -43,7 +61,7 @@ const verdictLabel: Record<HealthVerdict, string> = {
   disabled: 'Bot disabled',
   unhealthy: 'Unhealthy',
 };
-const verdictTone: Record<HealthVerdict, Tone> = { ok: 'good', starting: 'warn', disabled: 'muted', unhealthy: 'bad' };
+const verdictTone: Record<HealthVerdict, Tone> = { ok: 'good', starting: 'warn', disabled: 'warn', unhealthy: 'bad' };
 
 const botStateLabel: Record<BotState, string> = {
   starting: 'Starting',
@@ -60,15 +78,6 @@ const accountStateLabel: Record<AccountSession, string> = {
 };
 const accountTone: Record<AccountSession, Tone> = { not_checked: 'muted', restored: 'good', missing: 'warn', failed: 'warn' };
 
-const loopLabel: Record<string, string> = {
-  Downloader: 'Downloads',
-  Uploader: 'Uploads',
-  WatchedFolder: 'Downloads folder watcher',
-  WatchResume: 'Watch resume',
-  Queue: 'Task queue',
-  Heartbeat: 'Telegram heartbeat',
-  JellyfinBackup: 'Jellyfin backup',
-};
 const loopStateLabel: Record<LoopState, string> = {
   waiting: 'Waiting',
   running: 'Running',
@@ -86,8 +95,9 @@ const loopTone: Record<LoopState, Tone> = {
   crashed: 'bad',
 };
 
-const report = ref<HealthReport | null>(null);
-const error = ref<string | null>(null);
+const { health: report, healthError: error, status } = useSystemStatus();
+const jellyfin = computed(() => status.value?.jellyfin ?? null);
+const now = ref(Date.now());
 
 const botLabel = computed(() => {
   const bot = report.value!.bot;
@@ -101,9 +111,32 @@ const botTone = computed<Tone>(() => {
   return { starting: 'warn', failed: 'bad', disabled: 'muted' }[bot.state] as Tone;
 });
 
-const lastAnswerTitle = computed(() => {
-  const last = report.value!.bot.last_answer;
-  return last ? `Telegram last answered at ${new Date(last).toLocaleString()}` : undefined;
+const botDetail = computed(() => {
+  const bot = report.value!.bot;
+  const since = `${botStateLabel[bot.state]} ${formatSince(bot.since, now.value)}`;
+  return bot.last_answer ? `${since}. Telegram last answered at ${new Date(bot.last_answer).toLocaleString()}.` : `${since}.`;
+});
+
+const sentence = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
+
+const loopDetail = (loop: { state: LoopState; problem: string | null; since: string }) => {
+  const since = `${loopStateLabel[loop.state]} ${formatSince(loop.since, now.value)}.`;
+  return loop.problem ? `${sentence(loop.problem)} ${since}` : since;
+};
+
+const jellyfinLabel = computed(() => {
+  const j = jellyfin.value;
+  if (!j) return 'Checking…';
+  if (!j.configured) return 'Not configured';
+  if (!j.reachable) return 'Unreachable';
+  return j.authenticated ? 'Authenticated' : 'Token rejected';
+});
+
+const jellyfinTone = computed<Tone>(() => {
+  const j = jellyfin.value;
+  if (!j) return 'muted';
+  if (!j.configured || !j.reachable) return 'warn';
+  return j.authenticated ? 'good' : 'bad';
 });
 
 const accountLabel = computed(() => {
@@ -112,25 +145,14 @@ const accountLabel = computed(() => {
   return account.session === 'restored' && account.premium ? `${label} (Premium)` : label;
 });
 
-const load = async () => {
-  try {
-    report.value = await fetchHealth();
-    error.value = null;
-  } catch (err) {
-    console.error(err);
-    error.value = 'Could not reach the server.';
-  }
-};
-
-let timer: ReturnType<typeof setInterval> | null = null;
+let clock: ReturnType<typeof setInterval> | null = null;
 
 onMounted(() => {
-  load();
-  timer = setInterval(load, 15000);
+  clock = setInterval(() => { now.value = Date.now(); }, 30000);
 });
 
 onUnmounted(() => {
-  if (timer) clearInterval(timer);
+  if (clock) clearInterval(clock);
 });
 </script>
 
@@ -163,10 +185,23 @@ onUnmounted(() => {
 
 .status-row {
   display: flex;
-  justify-content: space-between;
-  gap: 1rem;
+  flex-direction: column;
+  gap: 0.2rem;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
   padding-bottom: 0.5rem;
+}
+
+.status-main {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.status-detail {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .label {

@@ -1,10 +1,14 @@
 import { ref, computed } from 'vue'
 import { apiUrl } from '../config'
+import { useNotifications } from './useNotifications'
+import { useConfirm } from './useConfirm'
 import { findJellyfinItemByTmdbId } from '../api/jellyfin'
 import type { CatalogMovie, CatalogSeries, SeriesMatchPlan } from '../api/cinegram'
 
 /** Loads a catalogue movie or series and runs the actions that act on the whole title. */
 export function useCatalogItem(props: { type: string; id: string }) {
+  const notify = useNotifications()
+  const ask = useConfirm()
   const movie = ref<CatalogMovie | null>(null)
   const series = ref<CatalogSeries | null>(null)
   const item = computed(() => movie.value ?? series.value)
@@ -57,15 +61,15 @@ export function useCatalogItem(props: { type: string; id: string }) {
     try {
       const res = await fetch(`${apiUrl}${itemPath.value}/reidentify?new_tmdb_id=${newTmdbId}`, { method: 'POST' })
       if (res.ok) {
-        alert("Item re-identified successfully. Info has been updated and files re-mapped.")
+        notify.success("Item re-identified successfully. Info has been updated and files re-mapped.")
         fetchItem()
       } else {
         const errText = await res.text()
-        alert("Error re-identifying: " + errText)
+        notify.error("Error re-identifying: " + errText)
       }
     } catch (err) {
       console.error(err)
-      alert("Connection error.")
+      notify.error("Connection error.")
     } finally {
       isLoading.value = false
     }
@@ -79,14 +83,14 @@ export function useCatalogItem(props: { type: string; id: string }) {
         body: JSON.stringify({ poster_path: path })
       })
       if (res.ok) {
-        alert("Poster updated successfully.")
+        notify.success("Poster updated successfully.")
         fetchItem()
         return true
       }
-      alert("Error updating the poster.")
+      notify.error("Error updating the poster.")
     } catch (err) {
       console.error(err)
-      alert("Connection error.")
+      notify.error("Connection error.")
     }
     return false
   }
@@ -99,21 +103,21 @@ export function useCatalogItem(props: { type: string; id: string }) {
         const plan: SeriesMatchPlan = await res.json()
         const matched = plan.matches?.length ?? 0
         const skipped = plan.skips ?? []
-        let message = `✅ Matched ${matched} episode${matched === 1 ? '' : 's'} with Jellyfin.`
+        let message = `Matched ${matched} episode${matched === 1 ? '' : 's'} with Jellyfin.`
         if (skipped.length > 0) {
           message += `\n\nSkipped ${skipped.length}:\n` + skipped
             .map((s) => `S${String(s.season).padStart(2, '0')}E${String(s.episode).padStart(2, '0')}: ${s.reason}`)
             .join('\n')
         }
-        alert(message)
+        notify.success(message, { sticky: skipped.length > 0 })
         fetchItem()
       } else {
         const err = await res.text()
-        alert('❌ Error matching with Jellyfin: ' + err)
+        notify.error('Error matching with Jellyfin: ' + err)
       }
     } catch (err) {
       console.error(err)
-      alert('❌ Connection error.')
+      notify.error('Connection error.')
     } finally {
       matchingWithJellyfin.value = false
     }
@@ -123,15 +127,15 @@ export function useCatalogItem(props: { type: string; id: string }) {
     const confirmMsg = props.type === 'movies'
       ? "Are you sure you want to delete this movie? All collections will be unlinked."
       : "Are you sure you want to delete this series? All seasons and episodes will be unlinked."
-    if (!confirm(confirmMsg)) return
+    if (!(await ask({ title: props.type === 'movies' ? 'Delete movie' : 'Delete series', message: confirmMsg, confirmLabel: 'Delete', danger: true }))) return
 
     try {
       const res = await fetch(`${apiUrl}${itemPath.value}`, { method: 'DELETE' })
       if (res.ok) {
-        alert("Deleted successfully.")
+        notify.success("Deleted successfully.")
         window.history.back()
       } else {
-        alert("Error deleting.")
+        notify.error("Error deleting.")
       }
     } catch (err) {
       console.error(err)

@@ -45,6 +45,9 @@ import { apiUrl } from '../../config'
 import { collectionLabel, folderOf, formatDate, formatSize } from '../../utils/format'
 import type { TelegramCollection } from '../../api/cinegram'
 import BaseModal from '../BaseModal.vue'
+import { useNotifications } from '../../composables/useNotifications'
+
+const notify = useNotifications()
 
 type LocalFile = {
   path: string
@@ -88,10 +91,10 @@ const searchLocalFiles = async () => {
 
     const res = await fetch(`${apiUrl}/local/files?${params.toString()}`)
     files.value = res.ok ? await res.json() : []
-    if (!res.ok) alert('Error listing local files.')
+    if (!res.ok) notify.error('Error listing local files.')
   } catch (err) {
     console.error(err)
-    alert('Connection error.')
+    notify.error('Connection error.')
   } finally {
     loading.value = false
   }
@@ -108,11 +111,11 @@ const probeLocalFile = async (path: string) => {
     if (res.ok) {
       emit('probed')
     } else {
-      alert('❌ Error reading the file: ' + await res.text())
+      notify.error('Error reading the file: ' + await res.text())
     }
   } catch (err) {
     console.error(err)
-    alert('❌ Connection error.')
+    notify.error('Connection error.')
   } finally {
     submitting.value = false
   }

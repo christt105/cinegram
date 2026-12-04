@@ -46,6 +46,9 @@ import type { TelegramCollection } from '../../api/cinegram'
 import type { TmdbSearchResult } from '../../composables/useTmdbSearch'
 import BaseModal from '../BaseModal.vue'
 import TmdbSearchPanel from '../tmdb/TmdbSearchPanel.vue'
+import { useNotifications } from '../../composables/useNotifications'
+
+const notify = useNotifications()
 
 const props = defineProps<{ collection: TelegramCollection }>()
 
@@ -73,12 +76,12 @@ const submit = async (body: Record<string, unknown>, errorPrefix: string) => {
     })
     if (res.ok) {
       emit('reidentified')
-      alert('✅ Collection re-identified successfully.')
+      notify.success('Collection re-identified successfully.')
     } else {
-      alert(errorPrefix + await res.text())
+      notify.error(errorPrefix + await res.text())
     }
   } catch {
-    alert('Connection error.')
+    notify.error('Connection error.')
   } finally {
     loading.value = false
   }
@@ -92,7 +95,7 @@ const selectResult = async (result: TmdbSearchResult) => {
     seasonNumber.value = 1
     episodeNumber.value = null
   } else {
-    await submit({ tmdb_id: result.id, media_type: 'movie' }, '❌ Error re-identifying: ')
+    await submit({ tmdb_id: result.id, media_type: 'movie' }, 'Error re-identifying: ')
   }
 }
 
@@ -104,7 +107,7 @@ const confirmEpisode = async () => {
   }
   const ep = episodeNumber.value
   if (ep != null && ep >= 1) body.episode_number = ep
-  await submit(body, '❌ Error: ')
+  await submit(body, 'Error: ')
 }
 </script>
 
