@@ -24,6 +24,7 @@
       </ul>
 
       <div class="title-tools">
+        <slot name="actions" />
         <ActionMenu v-if="adminItems.length" :label="`More actions for ${info.title || 'this title'}`" text="More" :items="adminItems" />
         <a :href="tmdbUrl" target="_blank" rel="noopener noreferrer" class="glass-button tmdb-link">
           TMDB {{ info.tmdb_id }}<span class="sr-only"> (opens in a new tab)</span>
@@ -44,7 +45,7 @@ import ActionMenu from '../menu/ActionMenu.vue'
 import type { MenuItem } from '../menu/menuItem'
 import type { TitleStatus } from './TitleStatus'
 
-/** The top of the title page: backdrop, poster, title, facts, status line and the admin "More" menu. */
+/** The top of the title page: backdrop, poster, title, facts, status line, title-wide actions and the admin "More" menu. */
 const props = defineProps<{
   info: TitleInfo
   poster: string | null

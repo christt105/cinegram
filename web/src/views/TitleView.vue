@@ -8,6 +8,11 @@
     <div v-else-if="infoError" class="error-state" role="alert">{{ infoError }}</div>
     <div v-else-if="info" class="title-content">
       <TitleHeader :info="info" :poster="poster" :status="statusLine" :admin-items="adminItems" :compact="isPhone">
+        <template v-if="mediaType === 'tv' && seriesVersions?.some(s => s.versions.length)" #actions>
+          <button type="button" class="glass-button primary" @click="downloadingSeries = true">
+            <DownloadCloud :size="16" aria-hidden="true" /> Download Series
+          </button>
+        </template>
         <TitleAbout v-if="!isPhone" :info="info" class="header-about" />
       </TitleHeader>
 
@@ -51,51 +56,38 @@
               @probe="probeTarget = col"
               @reidentify="reidentifyTarget = col"
               @edit="openEdit(col, null, null)"
-              @changed="fetchItem"
+              @changed="reloadCatalog"
             />
           </div>
         </section>
       </template>
 
-      <template v-else>
-        <section v-if="info.jellyfin_id" id="jellyfin" class="title-section" aria-labelledby="jellyfin-heading">
-          <h2 id="jellyfin-heading" class="section-heading">
-            <MonitorPlay :size="20" aria-hidden="true" /> In Jellyfin
-          </h2>
-          <p v-if="loadingJellyfin" class="empty-line" role="status">Loading Jellyfin seasons...</p>
-          <p v-else-if="jellyfinError" class="empty-line">{{ jellyfinError }}</p>
-          <p v-else-if="!jellyfinItem?.seasons?.length" class="empty-line">Jellyfin has no episode files for this series.</p>
-          <JellyfinSeasons v-else :series="jellyfinItem" :check-of="checkOf" @upload="uploadItem" />
-        </section>
-
-        <section id="telegram" class="title-section" aria-labelledby="telegram-heading">
-          <h2 id="telegram-heading" class="section-heading">
-            <Send :size="20" aria-hidden="true" /> On Telegram
-          </h2>
-          <p v-if="loadingCatalog" class="empty-line" role="status">Loading Telegram seasons...</p>
-          <p v-else-if="!series || !series.seasons?.length" class="empty-line">No copy on Telegram yet.</p>
-          <template v-else>
-            <SeasonSection
-              v-for="season in series.seasons"
-              :key="season.id"
-              :series-id="String(series.id)"
-              :series-title="series.manual_title"
-              :season="season"
-              :expanded="expandedSeasonIds.has(season.id)"
-              :selecting-collection-id="selectingCollectionId"
-              :selected-file-ids="selectedFileIds"
-              @toggle-expanded="toggleSeasonExpanded(season.id)"
-              @toggle-select="toggleSelectMode"
-              @toggle-file="toggleFileSelection"
-              @download="downloadTarget = $event"
-              @probe="probeTarget = $event"
-              @reidentify="reidentifyTarget = $event"
-              @edit="openEdit"
-              @changed="fetchItem"
-            />
-          </template>
-        </section>
-      </template>
+      <section v-else id="telegram" class="title-section" aria-labelledby="seasons-heading">
+        <h2 id="seasons-heading" class="section-heading">
+          <Layers :size="20" aria-hidden="true" /> Seasons
+        </h2>
+        <p v-if="jellyfinError" class="empty-line">{{ jellyfinError }}</p>
+        <p v-if="loadingCatalog || loadingJellyfin" class="empty-line" role="status">Loading seasons...</p>
+        <p v-else-if="!hasSeasons" class="empty-line">Neither Jellyfin nor Telegram has episodes of this series.</p>
+        <SeriesSeasons
+          v-if="hasSeasons"
+          :series-id="series?.id ?? null"
+          :series-title="series?.manual_title ?? info.title"
+          :catalog="series"
+          :jellyfin="jellyfinItem"
+          :versions="seriesVersions"
+          :selected="selectedVersions"
+          :ready="!loadingCatalog && !loadingJellyfin"
+          :check-of="checkOf"
+          @select-version="selectVersion"
+          @download="downloadTarget = $event"
+          @upload="uploadItem"
+          @probe="probeTarget = $event"
+          @reidentify="reidentifyTarget = $event"
+          @edit="openEdit"
+          @changed="reloadCatalog"
+        />
+      </section>
 
       <section v-if="isPhone && hasAbout" class="title-section" aria-labelledby="about-heading">
         <h2 id="about-heading" class="section-heading">About</h2>
@@ -113,6 +105,15 @@
       @cancel="cancelSelection"
     />
 
+    <SeasonDownloadModal
+      v-if="downloadingSeries && series"
+      :series-id="series.id"
+      :series-title="series.manual_title ?? info?.title"
+      :versions="seriesVersions"
+      :initial-choices="selectedVersions"
+      @close="downloadingSeries = false"
+    />
+
     <DownloadModal v-if="downloadTarget" :collection="downloadTarget" @close="downloadTarget = null" />
 
     <ProbeModal
@@ -121,7 +122,7 @@
       :tmdb-id="catalogItem?.tmdb_id ?? null"
       :tvdb-id="series?.tvdb_id ?? null"
       @close="probeTarget = null"
-      @probed="probeTarget = null; fetchItem()"
+      @probed="probeTarget = null; reloadCatalog()"
     />
 
     <MoveFilesModal
@@ -147,7 +148,7 @@
       :episode-number="editTarget.episode"
       :vocabulary="metadataVocabulary"
       @close="editTarget = null"
-      @saved="editTarget = null; fetchItem()"
+      @saved="editTarget = null; reloadCatalog()"
     />
 
     <PosterModal
@@ -170,7 +171,7 @@
       v-if="reidentifyTarget"
       :collection="reidentifyTarget"
       @close="reidentifyTarget = null"
-      @reidentified="reidentifyTarget = null; fetchItem()"
+      @reidentified="reidentifyTarget = null; reloadCatalog()"
     />
   </div>
 </template>
@@ -179,8 +180,8 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  CheckCircle, CircleDashed, CircleSlash, Clock, Cloud, FolderSync, HardDriveDownload, Image as ImageIcon,
-  LoaderCircle, MonitorPlay, MonitorX, Search, Send, Trash2
+  CheckCircle, CircleDashed, CircleSlash, Clock, Cloud, DownloadCloud, FolderSync, HardDriveDownload, Image as ImageIcon,
+  Layers, LoaderCircle, MonitorPlay, MonitorX, Search, Send, Trash2
 } from 'lucide-vue-next'
 import {
   fetchMetadataVocabulary, fetchSeriesCoverage, fetchUploadQueue,
@@ -194,6 +195,7 @@ import { useFileSelection } from '../composables/useFileSelection'
 import { provideDownloadActivity } from '../composables/useDownloadActivity'
 import { useCollectionActions } from '../composables/useCollectionActions'
 import { useJellyfinUpload } from '../composables/useJellyfinUpload'
+import { useSeriesVersions } from '../composables/useSeriesVersions'
 import { useSystemStatus } from '../composables/useSystemStatus'
 import { useIsPhone } from '../composables/useIsPhone'
 import BackButton from '../components/BackButton.vue'
@@ -201,10 +203,10 @@ import TitleHeader from '../components/title/TitleHeader.vue'
 import TitleAbout from '../components/title/TitleAbout.vue'
 import JellyfinVersionCard from '../components/title/JellyfinVersionCard.vue'
 import TelegramVersionCard from '../components/title/TelegramVersionCard.vue'
-import JellyfinSeasons from '../components/title/JellyfinSeasons.vue'
+import SeriesSeasons from '../components/title/SeriesSeasons.vue'
 import type { TitleStatus } from '../components/title/TitleStatus'
 import type { MenuItem } from '../components/menu/menuItem'
-import SeasonSection from '../components/item-detail/SeasonSection.vue'
+import SeasonDownloadModal from '../components/item-detail/SeasonDownloadModal.vue'
 import SelectionBar from '../components/item-detail/SelectionBar.vue'
 import DownloadModal from '../components/item-detail/DownloadModal.vue'
 import ProbeModal from '../components/item-detail/ProbeModal.vue'
@@ -412,18 +414,19 @@ watch(
   },
 )
 
-const expandedSeasonIds = ref(new Set<number>())
-const toggleSeasonExpanded = (seasonId: number) => {
-  const next = new Set(expandedSeasonIds.value)
-  if (next.has(seasonId)) next.delete(seasonId)
-  else next.add(seasonId)
-  expandedSeasonIds.value = next
+const {
+  versions: seriesVersions,
+  selected: selectedVersions,
+  refresh: refreshVersions,
+  select: selectVersion
+} = useSeriesVersions(computed(() => (props.mediaType === 'tv' ? series.value?.id ?? null : null)))
+const downloadingSeries = ref(false)
+
+const reloadCatalog = async () => {
+  await Promise.all([fetchItem(), refreshVersions()])
 }
-watch(series, (data, previous) => {
-  if (previous || !data?.seasons) return
-  const latest = data.seasons[data.seasons.length - 1]
-  expandedSeasonIds.value = latest ? new Set([latest.id]) : new Set()
-})
+
+const hasSeasons = computed(() => !!(jellyfinItem.value?.seasons?.length || series.value?.seasons?.length))
 
 const metadataVocabulary = ref<MetadataVocabulary>({ qualities: [], codecs: [], languages: {} })
 fetchMetadataVocabulary().then(v => { metadataVocabulary.value = v }).catch(err => console.error('Failed to load metadata vocabulary', err))
