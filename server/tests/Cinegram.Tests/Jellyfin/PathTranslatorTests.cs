@@ -50,6 +50,69 @@ public class PathTranslatorTests
     }
 
     [Fact]
+    public void Translate_DoesNotMatchASiblingFolderSharingThePrefix()
+    {
+        PathMapping[] mappings = [new("/media/Movies", "/data/movies")];
+
+        Assert.False(PathTranslator.TryTranslate("/media/Movies 4K/X.mkv", mappings, out var localPath));
+        Assert.Equal("/media/Movies 4K/X.mkv", localPath);
+    }
+
+    [Fact]
+    public void Translate_MapsEachSiblingFolderWithItsOwnMapping()
+    {
+        PathMapping[] mappings = [new("/media/Movies", "/data/movies"), new("/media/Movies 4K", "/data/movies4k")];
+
+        Assert.Equal("/data/movies4k/X.mkv", PathTranslator.Translate("/media/Movies 4K/X.mkv", mappings));
+        Assert.Equal("/data/movies/X.mkv", PathTranslator.Translate("/media/Movies/X.mkv", mappings));
+    }
+
+    [Fact]
+    public void Translate_LongestPrefixWinsWhateverTheOrder()
+    {
+        PathMapping[] mappings = [new("/media", "/data/all"), new("/media/Movies", "/data/movies")];
+
+        Assert.Equal("/data/movies/X.mkv", PathTranslator.Translate("/media/Movies/X.mkv", mappings));
+        Assert.Equal("/data/all/Other/X.mkv", PathTranslator.Translate("/media/Other/X.mkv", mappings));
+    }
+
+    [Theory]
+    [InlineData("/media/Movies/")]
+    [InlineData("/media/Movies//")]
+    public void Translate_MapsTheExactPrefixWithTrailingSlashes(string reported)
+    {
+        PathMapping[] mappings = [new("/media/Movies", "/data/movies")];
+
+        Assert.Equal("/data/movies", PathTranslator.Translate(reported, mappings));
+    }
+
+    [Fact]
+    public void Translate_MatchesCaseInsensitivelyOnTheBoundary()
+    {
+        PathMapping[] mappings = [new("/media/Movies", "/data/movies")];
+
+        Assert.Equal("/data/movies/X.mkv", PathTranslator.Translate("/MEDIA/movies/X.mkv", mappings));
+        Assert.Equal("/MEDIA/movies4k/X.mkv", PathTranslator.Translate("/MEDIA/movies4k/X.mkv", mappings));
+    }
+
+    [Fact]
+    public void Translate_RootMappingMatchesEveryAbsolutePath()
+    {
+        var mappings = PathTranslator.ParseMap("/:/data/root").ToArray();
+
+        Assert.Equal("/data/root/media/X.mkv", PathTranslator.Translate("/media/X.mkv", mappings));
+        Assert.Equal("/data/root", PathTranslator.Translate("/", mappings));
+    }
+
+    [Fact]
+    public void Translate_RootMappingLosesToALongerPrefix()
+    {
+        var mappings = PathTranslator.ParseMap("/:/data/root,/media/Movies:/data/movies").ToArray();
+
+        Assert.Equal("/data/movies/X.mkv", PathTranslator.Translate("/media/Movies/X.mkv", mappings));
+    }
+
+    [Fact]
     public void ParseMap_ReadsCommaSeparatedPairs()
     {
         var parsed = PathTranslator.ParseMap(
