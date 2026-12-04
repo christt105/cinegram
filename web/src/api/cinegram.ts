@@ -70,6 +70,39 @@ export interface CatalogSeries {
 
 export type CatalogItem = CatalogMovie | CatalogSeries;
 
+/** How many episodes of one Jellyfin series have a copy on Telegram (`GET /coverage/series`). */
+export interface SeriesCoverage {
+  jellyfin_id: string;
+  name: string;
+  tmdb_id: number | null;
+  series_id: number | null;
+  episodes_total: number;
+  episodes_backed: number;
+  /** Codes (SxxEyy) of the first missing episodes; the list is capped, the counts are not. */
+  missing: string[];
+}
+
+export async function fetchSeriesCoverage(): Promise<SeriesCoverage[]> {
+  const res = await fetch(`${apiUrl}/coverage/series`);
+  if (!res.ok) throw new Error(`Episode coverage unavailable (${res.status})`);
+  return res.json();
+}
+
+/** The fields of an upload task the catalogue needs to tell which titles are being uploaded. */
+export interface QueuedUpload {
+  id: number;
+  jellyfin_id: string;
+  tmdb_id: number | null;
+  media_type: string;
+  status: string;
+}
+
+export async function fetchUploadQueue(): Promise<QueuedUpload[]> {
+  const res = await fetch(`${apiUrl}/uploads/queue`);
+  if (!res.ok) throw new Error(`Upload queue unavailable (${res.status})`);
+  return res.json();
+}
+
 /** `language` is the ISO 639-1 code of the poster's text, null for a poster without text. */
 export interface TmdbPoster {
   file_path: string;

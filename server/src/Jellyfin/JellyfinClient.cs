@@ -13,6 +13,9 @@ public class JellyfinClient : IJellyfinClient, IDisposable
 {
     private const string SeriesQuery = "Items?recursive=true&includeItemTypes=Series&fields=Path,ProviderIds";
 
+    private const string EpisodesQuery =
+        "Items?recursive=true&includeItemTypes=Episode&enableImages=false&enableUserData=false&fields=";
+
     private readonly HttpClient _http;
     private readonly JsonSerializerOptions _jsonOptions;
 
@@ -46,6 +49,23 @@ public class JellyfinClient : IJellyfinClient, IDisposable
         }
 
         return items.EnumerateArray().Select(ToItem).Where(item => item is not null).ToList()!;
+    }
+
+    public async Task<IReadOnlyList<JellyfinEpisode>> GetEpisodesAsync(CancellationToken cancellationToken = default)
+    {
+        using var response = await _http.GetAsync(EpisodesQuery, cancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+
+        if (!document.RootElement.TryGetProperty("Items", out var items) ||
+            items.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        return items.EnumerateArray().Select(ToEpisode).Where(episode => episode is not null).ToList()!;
     }
 
     public async Task<JsonElement?> SearchSeriesByTmdbIdAsync(
@@ -168,6 +188,25 @@ public class JellyfinClient : IJellyfinClient, IDisposable
 
         return new JellyfinItem(id.GetString()!, name, path, providerIds);
     }
+
+    private static JellyfinEpisode? ToEpisode(JsonElement element)
+    {
+        if (!element.TryGetProperty("SeriesId", out var seriesId) || seriesId.ValueKind != JsonValueKind.String)
+            return null;
+
+        var isVirtual = element.TryGetProperty("LocationType", out var location) &&
+                        location.ValueKind == JsonValueKind.String &&
+                        location.GetString() == "Virtual";
+
+        return new JellyfinEpisode(seriesId.GetString()!, Number(element, "ParentIndexNumber"),
+            Number(element, "IndexNumber"), isVirtual);
+    }
+
+    private static int? Number(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.Number &&
+        value.TryGetInt32(out var number)
+            ? number
+            : null;
 
     private sealed class VirtualFolder
     {

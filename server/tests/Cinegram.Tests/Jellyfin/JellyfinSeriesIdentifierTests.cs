@@ -41,6 +41,9 @@ public class JellyfinSeriesIdentifierTests
             return Task.FromResult(_polls.Count > 0 ? _polls.Dequeue()() : SteadyState);
         }
 
+        public Task<IReadOnlyList<JellyfinEpisode>> GetEpisodesAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<JellyfinEpisode>>([]);
+
         public Task<JsonElement?> SearchSeriesByTmdbIdAsync(int tmdbId, CancellationToken cancellationToken = default)
         {
             SearchCount++;

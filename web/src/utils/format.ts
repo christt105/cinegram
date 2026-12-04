@@ -17,15 +17,22 @@ export const formatBytes = (bytes: number) => {
   return `${value.toFixed(1)} ${units[unitIndex]}`
 }
 
-export const formatDate = (dt: string | Date | null | undefined) => {
-  if (!dt) return '—'
+/** The calendar day of a date, as "2026-07-18". */
+export const formatDay = (dt: string | Date | null | undefined) => {
+  if (!dt) return ''
   const d = new Date(dt as string)
   const yyyy = d.getFullYear()
   const MM = String(d.getMonth() + 1).padStart(2, '0')
   const dd = String(d.getDate()).padStart(2, '0')
+  return `${yyyy}-${MM}-${dd}`
+}
+
+export const formatDate = (dt: string | Date | null | undefined) => {
+  if (!dt) return '—'
+  const d = new Date(dt as string)
   const HH = String(d.getHours()).padStart(2, '0')
   const mm = String(d.getMinutes()).padStart(2, '0')
-  return `${yyyy}-${MM}-${dd} ${HH}:${mm}`
+  return `${formatDay(d)} ${HH}:${mm}`
 }
 
 export const shortPath = (path: string) => path.split('/').slice(-2).join('/')

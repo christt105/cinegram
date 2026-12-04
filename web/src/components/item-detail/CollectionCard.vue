@@ -6,6 +6,9 @@
         <span v-if="collection.files && collection.files.length" class="files-chip label-caps">
           {{ collection.files.length }} {{ collection.files.length === 1 ? 'file' : 'files' }}
         </span>
+        <span v-if="collection.files && collection.files.length" class="files-chip label-caps">
+          <span class="sr-only">Total size </span>{{ formatSize(collectionSize) }}
+        </span>
       </div>
       <span v-if="!seasonPack && collection.quality && collection.name" class="col-meta">Quality: {{ collection.quality }}</span>
       <span v-if="collection.audio_languages" class="col-meta">Audio: {{ collection.audio_languages }}</span>
@@ -66,6 +69,7 @@ import { DownloadCloud, Trash2, Edit3, Search, FileSearch, HardDrive, HardDriveD
 import { formatDate, formatSize, shortPath, technicalSummary } from '../../utils/format'
 import { useCollectionActions } from '../../composables/useCollectionActions'
 import type { TelegramCollection } from '../../api/cinegram'
+import { totalSize } from '../../utils/catalog'
 
 const props = defineProps<{
   collection: TelegramCollection
@@ -90,6 +94,7 @@ const { sendingPreview, deletingLocalCopy, sendCollectionPreview, deleteLocalCop
 const iconSize = computed(() => props.seasonPack ? 14 : 16)
 const packLabel = computed(() => props.collection.name || props.collection.quality || 'Full Season')
 const techSummary = computed(() => technicalSummary(props.collection.technical_metadata))
+const collectionSize = computed(() => totalSize([props.collection]))
 </script>
 
 <style scoped src="./buttons.css"></style>
