@@ -14,7 +14,7 @@
           <Send v-else :size="16" aria-hidden="true" />
           <span>{{ sendingPreview ? 'Sending...' : 'Send' }}</span>
         </button>
-        <button @click="downloadSeason" class="glass-button primary" :aria-label="`Download Season ${season.season_number}`">
+        <button @click="confirmingDownload = true" class="glass-button primary" :aria-label="`Download Season ${season.season_number}`">
           <DownloadCloud :size="16" aria-hidden="true" /> Download Season
         </button>
       </div>
@@ -65,6 +65,13 @@
         />
       </div>
     </div>
+    <SeasonDownloadModal
+      v-if="confirmingDownload"
+      :series-id="seriesId"
+      :series-title="seriesTitle"
+      :season="season"
+      @close="confirmingDownload = false"
+    />
   </div>
 </template>
 
@@ -74,15 +81,15 @@ import { DownloadCloud, ChevronDown, ChevronRight, LoaderCircle, Package, Send }
 import { apiUrl } from '../../config'
 import CollectionCard from './CollectionCard.vue'
 import EpisodeCard from './EpisodeCard.vue'
+import SeasonDownloadModal from './SeasonDownloadModal.vue'
 import type { CatalogEpisode, CatalogSeason, TelegramCollection } from '../../api/cinegram'
-import { useNotifications, viewInTransfers } from '../../composables/useNotifications'
-import { useSystemStatus } from '../../composables/useSystemStatus'
+import { useNotifications } from '../../composables/useNotifications'
 
 const notify = useNotifications()
-const { refresh: refreshStatus } = useSystemStatus()
 
 const props = defineProps<{
   seriesId: string
+  seriesTitle?: string | null
   season: CatalogSeason
   expanded: boolean
   selectingCollectionId: number | null
@@ -159,19 +166,7 @@ const sendSeasonPreview = async () => {
   }
 }
 
-const downloadSeason = async () => {
-  try {
-    const res = await fetch(`${apiUrl}/downloads/enqueue/series/${props.seriesId}/season/${props.season.season_number}`, { method: 'POST' })
-    if (res.ok) {
-      notify.success("Full season added to queue.", viewInTransfers)
-      refreshStatus()
-    } else {
-      notify.error("Error downloading season.")
-    }
-  } catch (err) {
-    console.error(err)
-  }
-}
+const confirmingDownload = ref(false)
 </script>
 
 <style scoped>

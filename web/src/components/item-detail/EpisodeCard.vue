@@ -12,6 +12,7 @@
           <span style="font-size: 0.85rem; color: #d1d5db; font-weight: 500;">{{ col.name || col.quality || 'Auto' }}</span>
           <span style="font-size: 0.75rem; color: #888;">{{ col.files?.length || 0 }} files<template v-if="col.files?.length">, {{ formatSize(totalSize([col])) }}</template></span>
           <span v-if="col.local_path" style="font-size: 0.75rem; color: #4ade80; display: inline-flex; align-items: center; gap: 4px;" :title="col.local_path"><HardDriveDownload :size="12" aria-hidden="true" /> On disk</span>
+          <TransferChip :collection-id="col.id" />
         </div>
         <div style="display: flex; gap: 0.25rem; flex-wrap: wrap; justify-content: flex-end;">
           <button @click="emit('download', col)" class="glass-button primary btn-sm icon-only" title="Download" :aria-label="`Download ${target(col)}`">
@@ -46,6 +47,7 @@ import { useCollectionActions } from '../../composables/useCollectionActions'
 import type { CatalogEpisode, TelegramCollection } from '../../api/cinegram'
 import { totalSize } from '../../utils/catalog'
 import { formatSize } from '../../utils/format'
+import TransferChip from './TransferChip.vue'
 
 const props = defineProps<{
   episode: CatalogEpisode
