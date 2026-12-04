@@ -10,8 +10,8 @@
       <span v-if="!seasonPack && collection.quality && collection.name" class="col-meta">Quality: {{ collection.quality }}</span>
       <span v-if="collection.audio_languages" class="col-meta">Audio: {{ collection.audio_languages }}</span>
       <span v-if="techSummary" class="col-meta">{{ techSummary }}</span>
-      <span v-if="collection.local_path" class="col-meta" style="color: #4ade80;" :title="collection.local_path">
-        ⬇ On disk: {{ shortPath(collection.local_path) }}
+      <span v-if="collection.local_path" class="col-meta" style="color: #4ade80; display: inline-flex; align-items: center; gap: 4px;" :title="collection.local_path">
+        <HardDriveDownload :size="12" aria-hidden="true" /> On disk: {{ shortPath(collection.local_path) }}
       </span>
 
       <ul v-if="collection.files && collection.files.length" class="file-list">
@@ -19,7 +19,7 @@
             :class="{ 'file-selected': selecting && selectedFileIds.includes(f.id) }"
             :style="selecting ? { cursor: 'pointer' } : {}"
             @click="selecting ? emit('toggle-file', f.id) : null">
-          <input v-if="selecting" type="checkbox" :checked="selectedFileIds.includes(f.id)" @click.stop @change="emit('toggle-file', f.id)" style="flex-shrink:0;" />
+          <input v-if="selecting" type="checkbox" :checked="selectedFileIds.includes(f.id)" :aria-label="`Select ${f.filename}`" @click.stop @change="emit('toggle-file', f.id)" style="flex-shrink:0;" />
           <span class="file-name">{{ f.filename }}</span>
           <span class="file-date">{{ formatDate(f.created_at) }}</span>
           <span class="file-size">{{ formatSize(f.filesize) }}</span>
@@ -32,8 +32,9 @@
         {{ selecting ? 'Cancel' : 'Select' }}
       </button>
       <template v-if="!selecting">
-        <button @click="sendCollectionPreview(collection.id)" class="glass-button" :class="{ 'btn-sm': seasonPack }" style="background: rgba(214, 186, 255, 0.14); border-color: rgba(214, 186, 255, 0.30); color: #d6baff;" :disabled="sendingPreview === collection.id" :title="seasonPack ? 'Send to Telegram' : 'Send Info & Files to Telegram'">
-          <span>{{ sendingPreview === collection.id ? '⏳' : '📨' }}</span>
+        <button @click="sendCollectionPreview(collection.id)" class="glass-button" :class="{ 'btn-sm': seasonPack }" style="background: rgba(214, 186, 255, 0.14); border-color: rgba(214, 186, 255, 0.30); color: #d6baff;" :disabled="sendingPreview === collection.id" :title="seasonPack ? 'Send to Telegram' : 'Send Info & Files to Telegram'" :aria-label="seasonPack ? `Send ${packLabel} to Telegram` : undefined">
+          <LoaderCircle v-if="sendingPreview === collection.id" :size="iconSize" class="spinning" aria-hidden="true" />
+          <Send v-else :size="iconSize" aria-hidden="true" />
           <span v-if="!seasonPack" style="margin-left: 4px;">{{ sendingPreview === collection.id ? 'Sending...' : 'Send' }}</span>
         </button>
         <button @click="emit('download')" class="glass-button primary" :class="{ 'btn-sm': seasonPack }">
@@ -61,7 +62,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { DownloadCloud, Trash2, Edit3, Search, FileSearch, HardDrive } from 'lucide-vue-next'
+import { DownloadCloud, Trash2, Edit3, Search, FileSearch, HardDrive, HardDriveDownload, LoaderCircle, Send } from 'lucide-vue-next'
 import { formatDate, formatSize, shortPath, technicalSummary } from '../../utils/format'
 import { useCollectionActions } from '../../composables/useCollectionActions'
 import type { TelegramCollection } from '../../api/cinegram'
@@ -87,6 +88,7 @@ const { sendingPreview, deletingLocalCopy, sendCollectionPreview, deleteLocalCop
   useCollectionActions(() => emit('changed'))
 
 const iconSize = computed(() => props.seasonPack ? 14 : 16)
+const packLabel = computed(() => props.collection.name || props.collection.quality || 'Full Season')
 const techSummary = computed(() => technicalSummary(props.collection.technical_metadata))
 </script>
 

@@ -5,10 +5,10 @@
       @click="scrollToTop"
       class="scroll-to-top-btn"
       type="button"
-      aria-label="Volver arriba"
-      title="Volver arriba"
+      aria-label="Back to top"
+      title="Back to top"
     >
-      <ArrowUp :size="22" />
+      <ArrowUp :size="22" aria-hidden="true" />
     </button>
   </Transition>
 </template>
@@ -105,6 +105,11 @@ onUnmounted(() => {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), 0 0 15px rgba(237, 177, 255, 0.15);
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   outline: none;
+}
+
+.scroll-to-top-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .scroll-to-top-btn:hover {

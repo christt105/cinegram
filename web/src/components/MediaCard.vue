@@ -1,26 +1,26 @@
 <template>
-  <article class="media-card glass-panel" @click="goToDetail" @mouseenter="isHovered = true" @mouseleave="isHovered = false">
+  <router-link :to="detailPath" class="media-card glass-panel">
     <div class="media-image-container">
-      <img :src="media.coverUrl" :alt="media.title" class="media-image" v-if="media.coverUrl" />
+      <img :src="media.coverUrl" alt="" class="media-image" v-if="media.coverUrl" />
       <div v-else class="media-image-fallback">
         <Clapperboard :size="40" />
       </div>
 
       <!-- Collections count (Telegram library) or backup status badge -->
-      <div v-if="showCollectionCount" class="status-badge collections">
+      <div v-if="showCollectionCount" class="status-badge collections" aria-hidden="true">
         <Layers :size="12" />
         {{ media.collectionCount || 0 }}
       </div>
-      <div v-else class="status-badge" :class="media.isOnTelegram ? 'backed-up' : 'pending'">
+      <div v-else class="status-badge" :class="media.isOnTelegram ? 'backed-up' : 'pending'" aria-hidden="true">
         <component :is="media.isOnTelegram ? CheckCircle : RefreshCw" :size="12" />
         {{ media.isOnTelegram ? 'Backed up' : 'Pending' }}
       </div>
 
       <!-- Type chip -->
-      <span class="type-chip label-caps">{{ media.type }}</span>
+      <span class="type-chip label-caps" aria-hidden="true">{{ media.type }}</span>
 
-      <!-- Hover overlay -->
-      <div class="media-overlay" :class="{ active: isHovered }">
+      <!-- Hover and focus overlay -->
+      <div class="media-overlay" aria-hidden="true">
         <span class="overlay-btn label-caps">
           <Info :size="14" /> View Details
         </span>
@@ -28,20 +28,20 @@
     </div>
 
     <div class="media-content">
-      <h3 class="media-title">{{ media.title || 'Unknown Title' }}</h3>
+      <h2 class="media-title">{{ media.title || 'Unknown Title' }}</h2>
       <div class="media-meta">
         <span class="media-year">{{ media.year || '—' }}</span>
         <span class="media-quality label-caps" v-if="media.resolutions && media.resolutions.length">
           {{ media.resolutions[0] }}
         </span>
+        <span class="sr-only">, {{ statusText }}</span>
       </div>
     </div>
-  </article>
+  </router-link>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed } from 'vue';
 import { CheckCircle, RefreshCw, Info, Clapperboard, Layers } from 'lucide-vue-next';
 import type { Media } from '../api/jellyfin';
 import type { CatalogSeason } from '../api/cinegram';
@@ -62,17 +62,21 @@ const props = withDefaults(defineProps<{
 });
 
 defineEmits(['delete', 'download-all', 'download-season', 'download-episode', 'upload']);
-const isHovered = ref(false);
-const router = useRouter();
 
-const goToDetail = () => {
+const detailPath = computed(() => {
   const typeParam = props.media.type === 'movie' ? 'movies' : 'series';
-  if (props.media.id.startsWith('tg-')) {
-    router.push(`/item/${typeParam}/${props.media.rawId}`);
-  } else {
-    router.push(`/jellyfin/${typeParam}/${props.media.id}`);
+  return props.media.id.startsWith('tg-')
+    ? `/item/${typeParam}/${props.media.rawId}`
+    : `/jellyfin/${typeParam}/${props.media.id}`;
+});
+
+const statusText = computed(() => {
+  if (props.showCollectionCount) {
+    const count = props.media.collectionCount || 0;
+    return `${count} ${count === 1 ? 'collection' : 'collections'}`;
   }
-};
+  return props.media.isOnTelegram ? 'Backed up' : 'Pending';
+});
 </script>
 
 <style scoped>
@@ -83,6 +87,13 @@ const goToDetail = () => {
   height: 100%;
   cursor: pointer;
   border-radius: var(--r-xl);
+  color: inherit;
+  text-decoration: none;
+}
+
+.media-card:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
 }
 
 .media-card:hover {
@@ -180,7 +191,8 @@ const goToDetail = () => {
   transition: opacity 0.3s ease;
 }
 
-.media-overlay.active {
+.media-card:hover .media-overlay,
+.media-card:focus-visible .media-overlay {
   opacity: 1;
 }
 

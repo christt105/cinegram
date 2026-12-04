@@ -1,7 +1,7 @@
 <template>
   <div class="tmdb-search">
     <div class="search-row">
-      <input v-model="query" type="text" placeholder="Name or TMDB ID..." class="search-input" @keyup.enter="search" />
+      <input v-model="query" type="text" placeholder="Name or TMDB ID..." aria-label="Search TMDB by name or ID" class="search-input" @keydown.enter="search" />
       <button class="glass-button primary search-button" @click="search">Search</button>
     </div>
 
@@ -11,8 +11,8 @@
       <div v-else-if="results.length === 0" class="search-placeholder">Type a title above and press Search.</div>
 
       <div v-else v-for="result in results" :key="result.id" class="result-card">
-        <img v-if="result.poster_path" :src="'https://image.tmdb.org/t/p/w92' + result.poster_path" class="result-poster" />
-        <div v-else class="result-poster result-poster-placeholder">🎬</div>
+        <img v-if="result.poster_path" :src="'https://image.tmdb.org/t/p/w92' + result.poster_path" alt="" class="result-poster" />
+        <div v-else class="result-poster result-poster-placeholder"><Clapperboard :size="24" aria-hidden="true" /></div>
 
         <div class="result-info">
           <div class="result-title-row">
@@ -23,7 +23,7 @@
           <p class="result-overview">{{ result.overview }}</p>
         </div>
 
-        <button class="glass-button select-button" :disabled="selectDisabled" @click="emit('select', result)">{{ selectLabel ?? 'Select' }}</button>
+        <button class="glass-button select-button" :disabled="selectDisabled" :aria-label="`${selectLabel ?? 'Select'} ${result.title}${result.year ? ` (${result.year})` : ''}`" @click="emit('select', result)">{{ selectLabel ?? 'Select' }}</button>
       </div>
     </div>
   </div>
@@ -31,6 +31,7 @@
 
 <script setup lang="ts">
 import { onMounted } from 'vue'
+import { Clapperboard } from 'lucide-vue-next'
 import { useTmdbSearch, type TmdbSearchResult } from '../../composables/useTmdbSearch'
 
 /** Search box and result list over TMDB; emits the picked result. */

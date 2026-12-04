@@ -1,8 +1,8 @@
 <template>
   <BaseModal :title="`New collection from ${fileCount} file(s)`" max-width="400px" @close="emit('close')">
     <div>
-      <label style="display: block; font-size: 0.85rem; color: #a1a1aa; margin-bottom: 0.25rem;">Collection name</label>
-      <input v-model="name" @keyup.enter="confirm" type="text" placeholder="e.g. Extended Cut" style="width: 100%; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff;" />
+      <label :for="nameInputId" style="display: block; font-size: 0.85rem; color: #a1a1aa; margin-bottom: 0.25rem;">Collection name</label>
+      <input :id="nameInputId" v-model="name" @keydown.enter="confirm" type="text" placeholder="e.g. Extended Cut" style="width: 100%; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff;" />
     </div>
     <template #footer>
       <button @click="emit('close')" class="glass-button">Cancel</button>
@@ -14,7 +14,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, useId } from 'vue'
 import BaseModal from '../BaseModal.vue'
 
 const props = defineProps<{
@@ -24,6 +24,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{ close: [] }>()
 
+const nameInputId = useId()
 const name = ref('')
 const loading = ref(false)
 

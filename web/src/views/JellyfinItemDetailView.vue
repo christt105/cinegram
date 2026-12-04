@@ -16,7 +16,7 @@
           class="hero-backdrop"
           :style="{ backgroundImage: `url(${item.poster_path})` }"
         ></div>
-        <img v-if="item.poster_path" :src="item.poster_path" class="hero-poster" />
+        <img v-if="item.poster_path" :src="item.poster_path" alt="" class="hero-poster" />
         <div class="hero-info">
           <div style="display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;">
             <h1 style="margin: 0; font-size: 2.2rem; font-weight: 700;">{{ item.Name || 'Unknown Title' }}</h1>
@@ -26,7 +26,7 @@
           
           <div class="actions-row" style="margin-top: 1.5rem; display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center;">
             <router-link v-if="localDbItem" :to="'/item/' + type + '/' + localDbItem.id" class="glass-button" style="background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.30); color: #7ee2a8; text-decoration: none; display: inline-flex; align-items: center; gap: 0.5rem; padding: 6px 12px; font-size: 0.9rem; border-radius: 8px;">
-              📂 View Telegram Card
+              <FolderOpen :size="16" aria-hidden="true" /> View Telegram Card
             </router-link>
             
             <div class="upload-action" v-if="type === 'movies' && !(item.MediaSources && item.MediaSources.length > 1)">
@@ -37,14 +37,14 @@
           </div>
 
           <div class="versions-block" style="margin-top: 1.5rem;" v-if="type === 'movies' && item.MediaSources && item.MediaSources.length > 1">
-            <h3 style="font-size: 1.1rem; color: var(--on-surface-variant); margin: 0 0 0.5rem 0;">Available versions:</h3>
+            <h2 style="font-size: 1.1rem; color: var(--on-surface-variant); margin: 0 0 0.5rem 0;">Available versions:</h2>
             <div style="display:flex; flex-direction:column; gap:0.5rem;">
               <div v-for="ms in item.MediaSources" :key="ms.Id" class="version-row">
                 <div class="version-info">
                   <span class="version-name">{{ ms.Name || 'Alternative version' }}</span>
                   <span class="version-detail">{{ getMediaSourceDetails(ms) }}</span>
                 </div>
-                <button @click="uploadItem(item, 'movie', ms.Path)" class="glass-button primary btn-sm version-upload">
+                <button @click="uploadItem(item, 'movie', ms.Path)" class="glass-button primary btn-sm version-upload" :aria-label="`Upload ${ms.Name || 'Alternative version'}`">
                   <UploadCloud :size="14" /> Upload
                 </button>
               </div>
@@ -67,7 +67,7 @@
             
             <div class="season-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; padding-bottom: 0.5rem; border-bottom: 1px solid rgba(255,255,255,0.1); flex-wrap: wrap; gap: 1rem;">
               <h3 style="font-size: 1.5rem; margin: 0;">{{ season.Name }}</h3>
-              <button @click="uploadItem(season, 'series')" class="glass-button primary">
+              <button @click="uploadItem(season, 'series')" class="glass-button primary" :aria-label="`Upload ${season.Name}`">
                 <UploadCloud :size="16" /> Upload Season
               </button>
             </div>
@@ -86,14 +86,14 @@
                         <span style="font-size:0.75rem; font-weight: bold; color:#e4e4e7; max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" :title="ms.Name">{{ ms.Name || 'Version' }}</span>
                         <span style="font-size:0.65rem; color:#a1a1aa; max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" :title="getMediaSourceDetails(ms)">{{ getMediaSourceDetails(ms) }}</span>
                       </div>
-                      <button @click="uploadItem(ep, 'series', ms.Path)" class="glass-button primary btn-sm icon-only" title="Upload Version">
-                        <UploadCloud :size="14" />
+                      <button @click="uploadItem(ep, 'series', ms.Path)" class="glass-button primary btn-sm icon-only" title="Upload Version" :aria-label="`Upload ${episodeCode(season, ep)} (${ms.Name || 'Version'})`">
+                        <UploadCloud :size="14" aria-hidden="true" />
                       </button>
                     </div>
                   </div>
                   <div v-else>
-                    <button @click="uploadItem(ep, 'series')" class="glass-button primary btn-sm icon-only" title="Upload Episode">
-                      <UploadCloud :size="16" />
+                    <button @click="uploadItem(ep, 'series')" class="glass-button primary btn-sm icon-only" title="Upload Episode" :aria-label="`Upload ${episodeCode(season, ep)}`">
+                      <UploadCloud :size="16" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
@@ -109,7 +109,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { UploadCloud } from 'lucide-vue-next'
+import { UploadCloud, FolderOpen } from 'lucide-vue-next'
 import { fetchItemDetails, getImageUrl } from '../api/jellyfin'
 
 const props = defineProps<{
@@ -121,6 +121,9 @@ const item = ref<any>(null)
 const isLoading = ref(true)
 
 import { apiUrl } from '../config'
+
+const pad = (n: number | undefined) => (n ?? 0).toString().padStart(2, '0')
+const episodeCode = (season: any, ep: any) => `S${pad(season.IndexNumber ?? ep.ParentIndexNumber)}E${pad(ep.IndexNumber)}`
 
 const fetchItem = async () => {
   isLoading.value = true

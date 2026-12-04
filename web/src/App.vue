@@ -2,9 +2,9 @@
   <div class="dashboard">
     <aside class="sidebar">
       <div class="logo">
-        <img src="/logo-mark.png" alt="Cinegram" class="logo-mark" />
+        <img src="/logo-mark.png" alt="" class="logo-mark" />
         <div class="logo-text">
-          <h2>Cinegram</h2>
+          <span class="logo-name">Cinegram</span>
           <span class="logo-subtitle label-caps">Media Management</span>
         </div>
       </div>
@@ -54,9 +54,9 @@
 
     <main class="main-content" ref="mainContent">
       <header class="header" v-if="isMediaRoute">
-        <div class="search-bar">
-          <Search :size="18" class="search-icon" />
-          <input type="text" v-model="searchQuery" placeholder="Search for movies, series..." />
+        <div class="search-bar" role="search">
+          <Search :size="18" class="search-icon" aria-hidden="true" />
+          <input type="text" v-model="searchQuery" placeholder="Search for movies, series..." aria-label="Search titles" />
         </div>
       </header>
 
@@ -169,7 +169,7 @@ onMounted(() => {
   gap: 2px;
 }
 
-.logo h2 {
+.logo-name {
   font-weight: 800;
   font-size: 1.5rem;
   letter-spacing: -0.02em;
@@ -306,6 +306,7 @@ onMounted(() => {
   font-family: inherit;
   font-size: 0.95rem;
   width: 100%;
+  min-height: 24px;
   outline: none;
 }
 
@@ -398,7 +399,7 @@ onMounted(() => {
   border-radius: var(--r-xl);
 }
 
-.settings-card h3 {
+.settings-card h2 {
   margin-bottom: 20px;
   font-size: 1.15rem;
   font-weight: 700;

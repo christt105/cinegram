@@ -33,11 +33,11 @@
     </div>
 
     <div class="tabs">
-      <button class="glass-button" :class="{ active: view === 'pending' }" @click="view = 'pending'">
+      <button type="button" class="glass-button" :class="{ active: view === 'pending' }" :aria-pressed="view === 'pending'" @click="view = 'pending'">
         Pending
         <span v-if="pendingRows.length" class="tab-count">{{ pendingRows.length }}</span>
       </button>
-      <button class="glass-button" :class="{ active: view === 'history' }" @click="view = 'history'">
+      <button type="button" class="glass-button" :class="{ active: view === 'history' }" :aria-pressed="view === 'history'" @click="view = 'history'">
         History
       </button>
     </div>

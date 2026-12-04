@@ -2,21 +2,21 @@
   <BaseModal title="Edit Collection" max-width="500px" @close="emit('close')">
     <div style="display: flex; flex-direction: column; gap: 1rem; max-height: 70vh; overflow-y: auto; padding-right: 0.25rem;">
       <div>
-        <label style="display: block; font-size: 0.85rem; color: #a1a1aa; margin-bottom: 0.25rem;">Name / Version (e.g. Extended Version)</label>
-        <input v-model="form.name" type="text" style="width: 100%; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff;" />
+        <label :for="`${uid}-name`" style="display: block; font-size: 0.85rem; color: #a1a1aa; margin-bottom: 0.25rem;">Name / Version (e.g. Extended Version)</label>
+        <input :id="`${uid}-name`" v-model="form.name" type="text" style="width: 100%; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff;" />
       </div>
 
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
         <div>
-          <label style="display: block; font-size: 0.85rem; color: #a1a1aa; margin-bottom: 0.25rem;">Quality</label>
-          <select v-model="form.quality" style="width: 100%; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff;">
+          <label :for="`${uid}-quality`" style="display: block; font-size: 0.85rem; color: #a1a1aa; margin-bottom: 0.25rem;">Quality</label>
+          <select :id="`${uid}-quality`" v-model="form.quality" style="width: 100%; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff;">
             <option value="">—</option>
             <option v-for="q in vocabulary.qualities" :key="q" :value="q">{{ q }}</option>
           </select>
         </div>
         <div>
-          <label style="display: block; font-size: 0.85rem; color: #a1a1aa; margin-bottom: 0.25rem;">Codec</label>
-          <select v-model="form.codec" style="width: 100%; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff;">
+          <label :for="`${uid}-codec`" style="display: block; font-size: 0.85rem; color: #a1a1aa; margin-bottom: 0.25rem;">Codec</label>
+          <select :id="`${uid}-codec`" v-model="form.codec" style="width: 100%; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff;">
             <option value="">—</option>
             <option v-for="c in vocabulary.codecs" :key="c" :value="c">{{ c }}</option>
           </select>
@@ -25,27 +25,29 @@
 
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
         <div>
-          <label style="display: block; font-size: 0.85rem; color: #a1a1aa; margin-bottom: 0.25rem;">Audio Tracks</label>
-          <div class="language-chip-picker">
+          <div :id="`${uid}-audio`" style="display: block; font-size: 0.85rem; color: #a1a1aa; margin-bottom: 0.25rem;">Audio Tracks</div>
+          <div class="language-chip-picker" role="group" :aria-labelledby="`${uid}-audio`">
             <button
               v-for="(label, code) in vocabulary.languages"
               :key="'audio-' + code"
               type="button"
               class="language-chip"
               :class="{ active: form.audio_languages.includes(code) }"
+              :aria-pressed="form.audio_languages.includes(code)"
               @click="toggleLanguage(form.audio_languages, code)"
             >{{ label }}</button>
           </div>
         </div>
         <div>
-          <label style="display: block; font-size: 0.85rem; color: #a1a1aa; margin-bottom: 0.25rem;">Subtitles</label>
-          <div class="language-chip-picker">
+          <div :id="`${uid}-subs`" style="display: block; font-size: 0.85rem; color: #a1a1aa; margin-bottom: 0.25rem;">Subtitles</div>
+          <div class="language-chip-picker" role="group" :aria-labelledby="`${uid}-subs`">
             <button
               v-for="(label, code) in vocabulary.languages"
               :key="'subs-' + code"
               type="button"
               class="language-chip"
               :class="{ active: form.subtitle_languages.includes(code) }"
+              :aria-pressed="form.subtitle_languages.includes(code)"
               @click="toggleLanguage(form.subtitle_languages, code)"
             >{{ label }}</button>
           </div>
@@ -53,29 +55,29 @@
       </div>
 
       <div v-if="type === 'series'" class="glass-panel" style="padding: 1rem; background: rgba(255, 255, 255, 0.02); border-radius: 10px; border: 1px solid rgba(255,255,255,0.05); display: flex; flex-direction: column; gap: 0.75rem;">
-        <h4 style="margin: 0; font-size: 0.95rem; color: var(--jellyfin-blue); font-weight: 600;">Position within Series</h4>
+        <h3 style="margin: 0; font-size: 0.95rem; color: var(--jellyfin-blue); font-weight: 600;">Position within Series</h3>
 
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
           <div>
-            <label style="display: block; font-size: 0.8rem; color: #a1a1aa; margin-bottom: 0.25rem;">Season</label>
-            <input v-model.number="form.season_number" type="number" style="width: 100%; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff;" />
+            <label :for="`${uid}-season`" style="display: block; font-size: 0.8rem; color: #a1a1aa; margin-bottom: 0.25rem;">Season</label>
+            <input :id="`${uid}-season`" v-model.number="form.season_number" type="number" style="width: 100%; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff;" />
           </div>
 
           <div v-if="!form.is_season_pack">
-            <label style="display: block; font-size: 0.8rem; color: #a1a1aa; margin-bottom: 0.25rem;">Episode</label>
-            <input v-model.number="form.episode_number" type="number" style="width: 100%; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff;" />
+            <label :for="`${uid}-episode`" style="display: block; font-size: 0.8rem; color: #a1a1aa; margin-bottom: 0.25rem;">Episode</label>
+            <input :id="`${uid}-episode`" v-model.number="form.episode_number" type="number" style="width: 100%; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff;" />
           </div>
         </div>
 
         <div style="display: flex; align-items: center; gap: 0.5rem; margin-top: 0.25rem;">
-          <input type="checkbox" id="is_season_pack" v-model="form.is_season_pack" style="width: 16px; height: 16px; cursor: pointer; accent-color: var(--jellyfin-blue);" />
-          <label for="is_season_pack" style="font-size: 0.85rem; color: #d1d5db; cursor: pointer;">Is a Full Season Pack</label>
+          <input type="checkbox" :id="`${uid}-pack`" v-model="form.is_season_pack" style="width: 16px; height: 16px; cursor: pointer; accent-color: var(--jellyfin-blue);" />
+          <label :for="`${uid}-pack`" style="font-size: 0.85rem; color: #d1d5db; cursor: pointer;">Is a Full Season Pack</label>
         </div>
       </div>
 
       <div>
-        <label style="display: block; font-size: 0.85rem; color: #a1a1aa; margin-bottom: 0.25rem;">Notes</label>
-        <textarea v-model="form.notes" style="width: 100%; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff; min-height: 60px; font-family: sans-serif; resize: vertical;"></textarea>
+        <label :for="`${uid}-notes`" style="display: block; font-size: 0.85rem; color: #a1a1aa; margin-bottom: 0.25rem;">Notes</label>
+        <textarea :id="`${uid}-notes`" v-model="form.notes" style="width: 100%; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff; min-height: 60px; font-family: sans-serif; resize: vertical;"></textarea>
       </div>
     </div>
 
@@ -87,7 +89,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, useId } from 'vue'
 import { apiUrl } from '../../config'
 import type { MetadataVocabulary, TelegramCollection } from '../../api/cinegram'
 import BaseModal from '../BaseModal.vue'
@@ -104,6 +106,8 @@ const emit = defineEmits<{
   close: []
   saved: []
 }>()
+
+const uid = useId()
 
 const splitLanguages = (value: string | null | undefined): string[] =>
   (value || '').split(',').map(c => c.trim()).filter(Boolean)

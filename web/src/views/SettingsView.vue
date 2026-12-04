@@ -5,7 +5,7 @@
     <div class="settings-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem; margin-top: 1.5rem;">
       <!-- Connection Status Card -->
       <div class="glass-panel settings-card" style="padding: 1.5rem; display: flex; flex-direction: column; gap: 1rem;">
-        <h3>Connection Status</h3>
+        <h2>Connection Status</h2>
         <div class="status-item" style="display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 0.5rem;">
           <span class="label" style="color: var(--text-secondary);">Jellyfin URL:</span>
           <span class="value" style="font-family: monospace;">{{ jellyfinUrl ?? 'Not configured' }}</span>
@@ -25,7 +25,7 @@
 
       <!-- Library Statistics Card -->
       <div class="glass-panel settings-card" style="padding: 1.5rem; display: flex; flex-direction: column; gap: 1rem;">
-        <h3>Library Statistics</h3>
+        <h2>Library Statistics</h2>
         <div class="status-item" style="display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 0.5rem;">
           <span class="label" style="color: var(--text-secondary);">Movies in Telegram:</span>
           <span class="value" style="font-weight: 600;">{{ telegramMovies ? telegramMovies.length : 0 }}</span>
@@ -43,7 +43,7 @@
 
       <!-- About Card -->
       <div class="glass-panel settings-card" style="padding: 1.5rem; display: flex; flex-direction: column; gap: 1rem;">
-        <h3>About</h3>
+        <h2>About</h2>
         <div class="status-item" style="display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 0.5rem;">
           <span class="label" style="color: var(--text-secondary);">Version:</span>
           <span class="value" style="font-family: monospace;">v{{ appVersion }}</span>
@@ -64,31 +64,31 @@
 
       <!-- Maintenance and Anomalies Card -->
       <div class="glass-panel settings-card" style="grid-column: 1 / -1; margin-top: 1.5rem; padding: 1.5rem;">
-        <h3 style="margin-bottom: 0.5rem;">Database & Integrity Maintenance</h3>
+        <h2 style="margin-bottom: 0.5rem;">Database & Integrity Maintenance</h2>
         <p style="color: var(--text-secondary); margin-bottom: 1.5rem; font-size: 0.95rem;">
           Collections or files that could not be correctly matched to any TMDB movie or series are shown here (orphaned records/anomalies).
         </p>
 
         <div v-if="loadingOrphans" class="loading-text" style="color: var(--text-secondary);">Loading anomalies...</div>
         <div v-else-if="orphans.length === 0" class="success-text" style="display: flex; align-items: center; gap: 0.5rem; color: #4ade80; font-weight: 600;">
-          <span>✓</span> No anomalies or orphaned collections found in the database!
+          <Check :size="18" aria-hidden="true" /> No anomalies or orphaned collections found in the database!
         </div>
         <div v-else class="orphans-section" style="display: flex; flex-direction: column; gap: 1rem;">
           <!-- Batch Actions Toolbar -->
           <div class="batch-toolbar glass-panel" style="padding: 0.75rem 1.25rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; background: rgba(255, 255, 255, 0.03); border-radius: 12px; border-color: rgba(255,255,255,0.08);">
-            <div style="display: flex; align-items: center; gap: 0.75rem;">
-              <input type="checkbox" :checked="isAllSelected" @change="toggleSelectAll" style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--jellyfin-blue);" />
+            <label style="display: flex; align-items: center; gap: 0.75rem; min-height: 24px; cursor: pointer;">
+              <input type="checkbox" :checked="isAllSelected" aria-label="Select all orphaned collections" @change="toggleSelectAll" style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--jellyfin-blue);" />
               <span style="font-size: 0.95rem; font-weight: 500;">
                 Selected: <strong style="color: var(--jellyfin-blue);">{{ selectedOrphanIds.length }}</strong> of <strong>{{ orphans.length }}</strong>
               </span>
-            </div>
+            </label>
             
             <div style="display: flex; gap: 0.75rem;">
               <button @click="identifyBatch" :disabled="selectedOrphanIds.length === 0" class="glass-button" style="background: rgba(214, 186, 255, 0.14); border-color: rgba(214, 186, 255, 0.30); color: #d6baff; padding: 6px 12px; font-size: 0.85rem; border-radius: 8px;" :style="{ opacity: selectedOrphanIds.length === 0 ? 0.5 : 1 }">
-                🔍 Batch Identify
+                <Search :size="16" aria-hidden="true" /> Batch Identify
               </button>
               <button @click="deleteBatch" :disabled="selectedOrphanIds.length === 0" class="glass-button danger" style="background: rgba(255, 180, 171, 0.12); border-color: rgba(255, 180, 171, 0.30); color: #ffb4ab; padding: 6px 12px; font-size: 0.85rem; border-radius: 8px;" :style="{ opacity: selectedOrphanIds.length === 0 ? 0.5 : 1 }">
-                🗑️ Batch Delete
+                <Trash2 :size="16" aria-hidden="true" /> Batch Delete
               </button>
             </div>
           </div>
@@ -97,28 +97,28 @@
           <div class="orphans-list" style="display: flex; flex-direction: column; gap: 0.75rem;">
             <div v-for="orphan in orphans" :key="orphan.id" class="orphan-item glass-panel">
               <div class="orphan-header">
-                <div class="orphan-checkbox-wrapper">
-                  <input type="checkbox" :value="orphan.id" v-model="selectedOrphanIds" style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--jellyfin-blue);" />
-                </div>
+                <label class="orphan-checkbox-wrapper">
+                  <input type="checkbox" :value="orphan.id" v-model="selectedOrphanIds" :aria-label="`Select ${orphan.name}`" style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--jellyfin-blue);" />
+                </label>
                 <div class="orphan-details">
                   <strong style="color: #ffb4ab; font-size: 1.05rem;">{{ orphan.name }}</strong>
                   <span style="font-size: 0.85rem; color: #a1a1aa;">
                     Collection ID: {{ orphan.id }} | Quality: {{ orphan.quality || 'Auto' }} | {{ orphan.files_count }} files
                   </span>
-                  <ul style="margin: 0.5rem 0 0 1rem; padding: 0; font-size: 0.85rem; color: #888;">
+                  <ul style="margin: 0.5rem 0 0 1rem; padding: 0; font-size: 0.85rem; color: #a1a1aa;">
                     <li v-for="file in orphan.files" :key="file.id" style="list-style-type: square; margin-bottom: 0.25rem;">
-                      {{ file.filename }} <span style="color: #555;">({{ (file.filesize / (1024 * 1024)).toFixed(1) }} MB)</span>
+                      {{ file.filename }} <span style="color: #a1a1aa;">({{ (file.filesize / (1024 * 1024)).toFixed(1) }} MB)</span>
                     </li>
                   </ul>
                 </div>
               </div>
               
               <div class="orphan-actions">
-                <button @click="openIdentifyModal(orphan)" class="glass-button" style="background: rgba(214, 186, 255, 0.14); border-color: rgba(214, 186, 255, 0.30); color: #d6baff; padding: 6px 12px; font-size: 0.85rem; border-radius: 8px;">
-                  🔍 Identify
+                <button @click="openIdentifyModal(orphan)" class="glass-button" :aria-label="`Identify ${orphan.name}`" style="background: rgba(214, 186, 255, 0.14); border-color: rgba(214, 186, 255, 0.30); color: #d6baff; padding: 6px 12px; font-size: 0.85rem; border-radius: 8px;">
+                  <Search :size="16" aria-hidden="true" /> Identify
                 </button>
-                <button @click="deleteOrphan(orphan.id)" class="glass-button danger" style="background: rgba(255, 180, 171, 0.12); border-color: rgba(255, 180, 171, 0.30); color: #ffb4ab; padding: 6px 12px; font-size: 0.85rem; border-radius: 8px;">
-                  🗑️ Delete
+                <button @click="deleteOrphan(orphan.id)" class="glass-button danger" :aria-label="`Delete ${orphan.name}`" style="background: rgba(255, 180, 171, 0.12); border-color: rgba(255, 180, 171, 0.30); color: #ffb4ab; padding: 6px 12px; font-size: 0.85rem; border-radius: 8px;">
+                  <Trash2 :size="16" aria-hidden="true" /> Delete
                 </button>
               </div>
             </div>
@@ -144,7 +144,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue';
-import { Github } from 'lucide-vue-next';
+import { Github, Check, Search, Trash2 } from 'lucide-vue-next';
 import BaseModal from '../components/BaseModal.vue';
 import SystemHealthCard from '../components/settings/SystemHealthCard.vue';
 import TmdbSearchPanel from '../components/tmdb/TmdbSearchPanel.vue';
@@ -348,7 +348,10 @@ onMounted(() => {
 }
 
 .orphan-checkbox-wrapper {
-  padding-top: 0.25rem;
+  display: flex;
+  align-self: flex-start;
+  padding: 3px;
+  cursor: pointer;
 }
 
 .orphan-details {

@@ -6,10 +6,11 @@
           v-if="pending"
           type="checkbox"
           :checked="selected"
+          :aria-label="`Select ${row.filename}`"
           @change="emit('toggle-select')"
         />
         <div class="task-titleblock">
-          <h4>{{ row.filename }}</h4>
+          <h2>{{ row.filename }}</h2>
           <span class="task-direction label-caps">
             {{ guessLabel(row) }}
             <a
@@ -146,7 +147,7 @@ const confidenceClass = computed(() => {
   min-width: 0;
 }
 
-.task-titleblock h4 {
+.task-titleblock h2 {
   margin: 0;
   font-size: 1rem;
   color: var(--text-primary);
