@@ -103,7 +103,7 @@ public class OrphansCallback : ICallbackQuery
             if (parts.Length is 2 or 3 && int.TryParse(parts[0], out var colId) && int.TryParse(parts[1], out var tmdbId))
             {
                 var mediaType = parts.Length == 3 ? parts[2] : null;
-                var ok = await _identifier.IdentifyAsync(colId, new CatalogIdentifier.Request(tmdbId, mediaType));
+                var ok = await _identifier.IdentifyAsync(colId, new CatalogIdentifier.Request(tmdbId, mediaType)) == CatalogIdentifier.IdentifyResult.Linked;
                 if (ok)
                 {
                     await bot.SendMessage(message.Chat.Id, "✅ Collection linked successfully.");
@@ -124,7 +124,7 @@ public class OrphansCallback : ICallbackQuery
 
         if (int.TryParse(text.Trim(), out var tmdbId))
         {
-            var ok = await _identifier.IdentifyAsync(collectionId, new CatalogIdentifier.Request(tmdbId));
+            var ok = await _identifier.IdentifyAsync(collectionId, new CatalogIdentifier.Request(tmdbId)) == CatalogIdentifier.IdentifyResult.Linked;
             if (ok)
             {
                 await bot.SendMessage(originalMessage.Chat.Id, "✅ Collection linked successfully.");

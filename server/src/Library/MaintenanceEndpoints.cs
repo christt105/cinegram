@@ -54,17 +54,13 @@ public static class MaintenanceEndpoints
             var results = new List<BatchResult>();
             foreach (var id in ids)
             {
-                try
+                results.Add(await identifier.IdentifyAsync(id, new CatalogIdentifier.Request(tmdbId, request.MediaType), ct) switch
                 {
-                    results.Add(await identifier.IdentifyAsync(id, new CatalogIdentifier.Request(tmdbId, request.MediaType), ct)
-                        ? new BatchResult(id, "success")
-                        : new BatchResult(id, "error", "Collection not found or TMDB id not found"));
-                }
-                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
-                {
-                    Log.Error($"[Maintenance] Failed to identify collection {id} in batch", ex);
-                    results.Add(new BatchResult(id, "error", "TMDB request failed"));
-                }
+                    CatalogIdentifier.IdentifyResult.Linked => new BatchResult(id, "success"),
+                    CatalogIdentifier.IdentifyResult.CollectionNotFound => new BatchResult(id, "error", "Collection not found"),
+                    CatalogIdentifier.IdentifyResult.LookupFailed => new BatchResult(id, "error", "TMDB request failed"),
+                    _ => new BatchResult(id, "error", "TMDB id not found"),
+                });
             }
 
             return Json(new { status = "ok", results });

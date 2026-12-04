@@ -300,7 +300,8 @@ public class CatalogTests : IAsyncLifetime
         _tmdb.Add(Show(67075, "Mob Psycho 100"));
         var collection = await Add(new Collection { Name = "Mob Psycho 100 II - OVA" });
 
-Assert.True(await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier.Request(67075, "tv", 0, 1)));
+        Assert.Equal(CatalogIdentifier.IdentifyResult.Linked,
+            await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier.Request(67075, "tv", 0, 1)));
 
         var row = await Row(collection.Id);
         Assert.Equal((null, 1, 0), (row.SeasonId, row.Episode!.EpisodeNumber, row.Episode.Season!.SeasonNumber));
@@ -398,7 +399,8 @@ Assert.True(await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier
         var series = await Add(new Series { TmdbId = 1396, ManualTitle = "Breaking Bad" });
         var collection = await Add(new Collection { Name = "Breaking Bad S02E03" });
 
-Assert.True(await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier.Request()));
+        Assert.Equal(CatalogIdentifier.IdentifyResult.Linked,
+            await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier.Request()));
 
         Assert.Equal(series.Id, (await Row(collection.Id)).Episode!.Season!.SeriesId);
         Assert.Empty(_tmdb.Searches);
@@ -1207,6 +1209,86 @@ Assert.True(await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier
         Assert.Equal(old.Id, again.MovieId);
     }
 
+    // Re-identifying a collection
+
+    [Fact]
+    public async Task A_forwarded_series_linked_as_the_movie_with_its_id_reidentifies_to_the_series()
+    {
+        _tmdb.Add(Movie(3557, "Leroy räumt auf"));
+        _tmdb.Add(Show(3557, "Caminando entre dinosaurios", "1999-10-04"));
+        var orphan = (await Upload("caminando bien.7z.001", "application/x-7z-compressed")).CollectionId;
+        await Upload("caminando bien.7z.002", "application/x-7z-compressed");
+        await _identifier.IdentifyAsync(orphan, new CatalogIdentifier.Request(3557));
+        Assert.NotNull((await Row(orphan)).MovieId);
+
+        var body = await Json(await _http.PostAsJsonAsync($"/collections/{orphan}/reidentify", new { tmdb_id = 3557, media_type = "tv" }));
+
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("movie_id").ValueKind);
+        var row = await Row(orphan);
+        Assert.Equal((1, null), (row.Season!.SeasonNumber, row.EpisodeId));
+        Assert.Equal(2, row.Files.Count);
+        Assert.Empty(await _catalog.ListMoviesAsync());
+    }
+
+    [Fact]
+    public async Task A_failed_reidentification_keeps_the_title_and_its_edits()
+    {
+        _tmdb.Add(Show(3557, "Caminando entre dinosaurios"));
+        var movie = await Add(new Movie { TmdbId = 3557, Title = "Edited title", Notes = "my notes", PosterPath = "/mine.jpg" });
+        var collection = await Add(new Collection { Name = "caminando bien", MovieId = movie.Id });
+        _tmdb.FailLookups = true;
+
+        var detail = await Detail(await _http.PostAsJsonAsync($"/collections/{collection.Id}/reidentify",
+            new { tmdb_id = 3557, media_type = "tv" }), HttpStatusCode.BadGateway);
+
+        Assert.Equal("TMDB lookup failed, nothing was changed", detail);
+        Assert.Equal(movie.Id, (await Row(collection.Id)).MovieId);
+        var kept = (await _catalog.GetMovieAsync(movie.Id))!;
+        Assert.Equal(("Edited title", "my notes", "/mine.jpg"), (kept.Title, kept.Notes, kept.PosterPath));
+        Assert.Empty(await _catalog.ListSeriesAsync());
+    }
+
+    [Fact]
+    public async Task A_reidentification_with_no_match_keeps_the_title()
+    {
+        var movie = await Add(new Movie { TmdbId = 1, Title = "Something" });
+        var collection = await Add(new Collection { Name = "zzqx nothing", MovieId = movie.Id });
+
+        Assert.Equal("No TMDB match for this collection, nothing was changed",
+            await Detail(await _http.PostAsJsonAsync($"/collections/{collection.Id}/reidentify", new { }), HttpStatusCode.NotFound));
+        Assert.Equal("TMDB ID 77 not found on TMDB",
+            await Detail(await _http.PostAsJsonAsync($"/collections/{collection.Id}/reidentify", new { tmdb_id = 77, media_type = "movie" }),
+                HttpStatusCode.NotFound));
+        Assert.Equal(movie.Id, (await Row(collection.Id)).MovieId);
+        Assert.Equal("Collection not found",
+            await Detail(await _http.PostAsJsonAsync("/collections/999/reidentify", new { }), HttpStatusCode.NotFound));
+    }
+
+    [Fact]
+    public async Task Identifying_while_tmdb_is_down_is_a_502()
+    {
+        var orphan = await Add(new Collection { Name = "Something" });
+        _tmdb.FailLookups = true;
+
+        Assert.Equal("TMDB lookup failed",
+            await Detail(await _http.PostAsJsonAsync($"/collections/{orphan.Id}/identify", new { tmdb_id = 5, media_type = "movie" }),
+                HttpStatusCode.BadGateway));
+    }
+
+    [Fact]
+    public async Task Reidentifying_a_movie_or_series_while_tmdb_is_down_is_a_502()
+    {
+        var movie = await Add(new Movie { TmdbId = 1, Title = "Kept" });
+        var series = await Add(new Series { TmdbId = 2, ManualTitle = "Kept" });
+        _tmdb.FailLookups = true;
+
+        await Detail(await _http.PostAsync($"/movies/{movie.Id}/reidentify?new_tmdb_id=3", null), HttpStatusCode.BadGateway);
+        await Detail(await _http.PostAsync($"/series/{series.Id}/reidentify?new_tmdb_id=3", null), HttpStatusCode.BadGateway);
+        await Detail(await _http.PostAsJsonAsync("/maintenance/create-media", new { tmdb_id = 3, media_type = "movie" }),
+            HttpStatusCode.BadGateway);
+        Assert.Equal("Kept", (await _catalog.GetMovieAsync(movie.Id))!.Title);
+    }
+
     private sealed class FakeTmdb : ITmdbApi
     {
         private readonly Dictionary<(string, int), TmdbTitle> _titles = new();
@@ -1217,6 +1299,7 @@ Assert.True(await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier
         public List<(string, int)> Lookups { get; } = [];
         public List<string> Searches { get; } = [];
         public bool FailSearches { get; set; }
+        public bool FailLookups { get; set; }
 
         public void Add(TmdbTitle title, string? searchAs = null)
         {
@@ -1229,6 +1312,7 @@ Assert.True(await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier
         public Task<TmdbTitle?> GetAsync(string mediaType, int id, CancellationToken ct = default)
         {
             Lookups.Add((mediaType, id));
+            if (FailLookups) throw new TmdbUnavailableException("TMDB answered 503");
             return Task.FromResult(_titles.GetValueOrDefault((mediaType, id)));
         }
 
