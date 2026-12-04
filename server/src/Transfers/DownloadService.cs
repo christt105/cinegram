@@ -17,6 +17,7 @@ public class DownloadService
     private readonly TelegramOptions _telegram;
     private readonly TransferCancellation _cancellation;
     private readonly DownloadFinisher _finisher;
+    private readonly DownloadNotifier _notifier;
     private readonly DownloadLiveTracker _live;
 
     /// <summary>How long to wait before reading the queue again after the database failed.</summary>
@@ -24,9 +25,10 @@ public class DownloadService
 
     public DownloadService(WTelegram.Bot bot, Catalog catalog, TransferTasks tasks, TaskQueue queue,
         DataPaths paths, LibraryPaths library, TelegramOptions telegram, TransferCancellation cancellation,
-        DownloadLiveTracker live, UserClientService? userClient = null)
+        DownloadNotifier notifier, DownloadLiveTracker live, UserClientService? userClient = null)
     {
         _cancellation = cancellation;
+        _notifier = notifier;
         _paths = paths;
         _finisher = new DownloadFinisher(library, live);
         _live = live;
@@ -49,6 +51,7 @@ public class DownloadService
             {
                 foreach (var task in await _tasks.ClaimPendingDownloadsAsync(stoppingToken))
                 {
+                    _notifier.Claimed(task);
                     Log.Info($"[Downloader] Found pending download task {task.TaskId} for collection {task.CollectionId}");
                     await _queue.Enqueue(() => ProcessDownloadTask(task));
                 }
@@ -74,6 +77,7 @@ public class DownloadService
         if (!await _tasks.DownloadExistsAsync(task.TaskId))
         {
             Log.Info($"[Downloader] Task {task.TaskId} was cancelled before it started.");
+            await _notifier.CancelledAsync(task);
             return;
         }
 
@@ -240,15 +244,18 @@ public class DownloadService
             var totalSec = taskStopwatch.Elapsed.TotalSeconds;
             var totalMbps = totalSec > 0 ? totalMb / totalSec : 0;
             Log.Info($"[Downloader] Task {task.TaskId} done — {totalMb:F1} MB in {totalSec:F1}s ({totalMbps:F1} MB/s avg)");
+            await _notifier.CompletedAsync(task, finished.Placed.Count);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             Log.Info($"[Downloader] Task {task.TaskId} cancelled; nothing was moved to the library.");
+            await _notifier.CancelledAsync(task);
         }
         catch (Exception ex)
         {
             Log.Error($"[Downloader] Failed to process task {task.TaskId}", ex);
             await _tasks.UpdateDownloadAsync(task.TaskId, "failed", 0, ex.Message);
+            await _notifier.FailedAsync(task, ex.Message);
         }
         finally
         {

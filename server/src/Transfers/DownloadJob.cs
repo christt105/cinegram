@@ -7,6 +7,7 @@ public class DownloadJob
     [JsonPropertyName("task_id")] public int TaskId { get; set; }
     [JsonPropertyName("collection_id")] public int CollectionId { get; set; }
     [JsonPropertyName("media_type")] public string MediaType { get; set; }
+    [JsonPropertyName("series_id")] public int? SeriesId { get; set; }
     [JsonPropertyName("title")] public string Title { get; set; }
     [JsonPropertyName("year")] public int? Year { get; set; }
     [JsonPropertyName("season_number")] public int? SeasonNumber { get; set; }

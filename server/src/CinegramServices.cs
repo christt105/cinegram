@@ -120,6 +120,9 @@ public static class CinegramServices
 
         services.AddSingleton<WatchNotificationService>();
         services.AddSingleton<WatchedFolderService>();
+        services.AddSingleton<DownloadNoticeTracker>();
+        services.AddSingleton<IDownloadNoticeSender, TelegramDownloadNoticeSender>();
+        services.AddSingleton<DownloadNotifier>();
         services.AddSingleton<DownloadService>();
         services.AddSingleton<UploadService>();
         services.AddSingleton<PreviewService>();

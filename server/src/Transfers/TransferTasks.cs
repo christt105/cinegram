@@ -478,6 +478,7 @@ public class TransferTasks(IDbContextFactory<CinegramDb> dbFactory, TransferCanc
         job.SeasonNumber = season.SeasonNumber;
         job.LocalMetadata = season.LocalMetadata;
         if (season.Series is not { } series) return;
+        job.SeriesId = series.Id;
         job.Title = series.ManualTitle!;
         job.Year = series.ReleaseYear;
         job.TmdbId = series.TmdbId;
