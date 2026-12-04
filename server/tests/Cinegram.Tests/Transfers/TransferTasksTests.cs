@@ -17,6 +17,7 @@ using Cinegram.Jellyfin;
 using Cinegram.Tests.Data;
 using Cinegram.Tests.Jellyfin;
 using Cinegram.Transfers;
+using Cinegram.Versions;
 
 namespace Cinegram.Tests.Transfers;
 
@@ -41,6 +42,7 @@ public class TransferTasksTests : IAsyncLifetime
         builder.Services.AddDbContextFactory<CinegramDb>(o => o.UseSqlite(CinegramDb.ConnectionString(path)));
         builder.Services.AddSingleton<TransferCancellation>();
         builder.Services.AddSingleton<TransferTasks>();
+        builder.Services.AddSingleton<SeriesVersions>();
         builder.Services.AddSingleton(new JellyfinSettings(null, null, [new PathMapping("/jellyfin/media", _dir)]));
         builder.Services.AddSingleton(new JellyfinSeriesDirectory(new StubJellyfinClient(() => _jellyfinSeries)));
         builder.Services.AddSingleton<TransferListing>();

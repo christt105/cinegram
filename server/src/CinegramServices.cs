@@ -13,6 +13,7 @@ using Cinegram.TelegramBot.Handlers;
 using Cinegram.Titles;
 using Cinegram.Tmdb;
 using Cinegram.Transfers;
+using Cinegram.Versions;
 using Cinegram.Watch;
 
 namespace Cinegram;
@@ -45,6 +46,7 @@ public static class CinegramServices
         services.AddSingleton<TransferTasks>();
         services.AddSingleton<CatalogIdentifier>();
         services.AddSingleton<Catalog>();
+        services.AddSingleton<SeriesVersions>();
         services.AddSingleton<DatabaseBackup>();
         services.AddSingleton(sp => new JellyfinProxy(sp.GetRequiredService<JellyfinSettings>()));
         services.AddSingleton(sp => new JellyfinStatusCheck(sp.GetRequiredService<JellyfinSettings>()));
