@@ -1,12 +1,13 @@
 namespace Cinegram.Titles;
 
 /// <summary>
-/// Finds the file on disk of each collection of a title whose local path is missing on disk or not
-/// set: a Jellyfin file of the same title (the same season and episode for a series) that exists,
-/// has exactly the size of the collection's only file and no other collection links to. A
-/// collection with several files is skipped, and so is a collection with several candidates or a
-/// candidate another collection also wants. Collections without a local path are only reported when
-/// they are ambiguous; a missing one is always reported. Pure, so it is tested without a disk.
+/// Finds the file on disk of each collection of a title whose local path is missing on disk: a
+/// Jellyfin file of the same title (the same season and episode for a series) that exists, has
+/// exactly the size of the collection's only file and no other collection links to. A collection
+/// with several files is skipped, and so is a collection with several candidates or a candidate
+/// another collection also wants. A collection that never had a local path is never linked, as its
+/// file of the same size may be the library original it was uploaded from rather than a download;
+/// it is only reported when a free file of its size exists. Pure, so it is tested without a disk.
 /// </summary>
 public static class TitleRelink
 {
@@ -14,6 +15,7 @@ public static class TitleRelink
     public const string Ambiguous = "ambiguous";
     public const string AlreadyLinked = "already_linked";
     public const string NoMatch = "no_match";
+    public const string NeverLinked = "never_linked";
 
     public static RelinkPlan Plan(
         bool series, IReadOnlyList<TitleCollection> collections, IReadOnlyList<TitleFile> files, Func<string, bool> exists)
@@ -47,6 +49,11 @@ public static class TitleRelink
                 .Where(j => j.File.Size == size && (!series || SameEpisode(collection, j.File)) && exists(j.File.Path!))
                 .ToList();
             var free = sameSize.Where(j => !linked.Contains(j.Path)).ToList();
+            if (current is null)
+            {
+                if (free.Count > 0) unresolved.Add(Unresolved(collection, NeverLinked));
+                continue;
+            }
 
             switch (free.Count)
             {
@@ -57,7 +64,7 @@ public static class TitleRelink
                     unresolved.Add(Unresolved(collection, Ambiguous));
                     break;
                 default:
-                    if (missing) unresolved.Add(Unresolved(collection, sameSize.Count > 0 ? AlreadyLinked : NoMatch));
+                    unresolved.Add(Unresolved(collection, sameSize.Count > 0 ? AlreadyLinked : NoMatch));
                     break;
             }
         }

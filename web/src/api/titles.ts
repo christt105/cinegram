@@ -81,7 +81,7 @@ export interface RelinkChange {
   new_path: string
 }
 
-export type RelinkReason = 'multiple_files' | 'ambiguous' | 'already_linked' | 'no_match'
+export type RelinkReason = 'multiple_files' | 'ambiguous' | 'already_linked' | 'no_match' | 'never_linked'
 
 /** A collection a relink leaves as it is, and why. */
 export interface RelinkUnresolved {
