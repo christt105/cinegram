@@ -28,7 +28,7 @@ public class TransferTasks(IDbContextFactory<CinegramDb> dbFactory, TransferCanc
     public const string InterruptedUploadMessage =
         "Interrupted by a restart. Retry to upload it again; parts already sent stay in Telegram.";
 
-    private static readonly string[] ActiveDownloadStatuses = ["pending", "downloading"];
+    internal static readonly string[] ActiveDownloadStatuses = ["pending", "downloading"];
     private static readonly string[] ActiveUploadStatuses = ["pending", "uploading"];
     private static readonly string[] QueueDownloadStatuses = ["pending", "downloading", "failed"];
     private static readonly string[] QueueUploadStatuses = ["pending", "uploading", "failed"];
@@ -90,6 +90,19 @@ public class TransferTasks(IDbContextFactory<CinegramDb> dbFactory, TransferCanc
         if (seasonId is null) return new(0, EnqueueError.SeasonNotFound);
 
         return Notified(await EnqueueSeasonCollectionsAsync(db, seasonId.Value, ct));
+    }
+
+    /// <summary>Queues each collection that has files and is not already queued, and returns the
+    /// ones it queued.</summary>
+    public async Task<List<int>> EnqueueCollectionsAsync(IEnumerable<int> collectionIds, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var queued = new List<int>();
+        foreach (var id in collectionIds.Distinct())
+            if (await EnqueueCollectionAsync(db, id, null, ct))
+                queued.Add(id);
+        if (queued.Count > 0) Downloads.Notify();
+        return queued;
     }
 
     public async Task<EnqueueOutcome> EnqueueEpisodeAsync(
