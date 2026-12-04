@@ -147,7 +147,6 @@ const setTab = (next: Tab) => {
   router.replace({ query: { ...route.query, tab: next === 'history' ? 'history' : undefined } });
 };
 watch(() => route.query.tab, value => { tab.value = value === 'history' ? 'history' : 'queue'; });
-watch(tab, value => { if (value === 'history' && !historyLoaded.value) fetchHistory(); }, { immediate: true });
 
 type Bucket = 'running' | 'queued' | 'failed';
 const bucketOf = (status: string): Bucket | null =>
@@ -341,8 +340,8 @@ const retryFailed = async (items: TransferItem[]) => {
 
 const clearCompleted = async () => {
   const parts = [
-    completedDownloads.value ? plural(completedDownloads.value, 'download') : null,
-    completedUploads.value ? plural(completedUploads.value, 'upload') : null,
+    completedDownloads.value ? `${completedDownloads.value} completed ${completedDownloads.value === 1 ? 'download' : 'downloads'}` : null,
+    completedUploads.value ? `${completedUploads.value} completed ${completedUploads.value === 1 ? 'upload' : 'uploads'}` : null,
   ].filter(Boolean).join(' and ');
   if (!(await ask({
     title: 'Clear completed',
@@ -364,6 +363,7 @@ const clearCompleted = async () => {
   }
 };
 
+watch(tab, value => { if (value === 'history' && !historyLoaded.value) fetchHistory(); }, { immediate: true });
 usePolling(fetchQueues, QUEUE_POLL_MS);
 </script>
 
