@@ -197,6 +197,26 @@ public class UserMessageBackfillTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Run_RetriesRowsTheLookupPageCapSkipped()
+    {
+        var ids = Enumerable.Range(1, 30).Select(i => i * 1000).ToArray();
+        _history.Chat([.. ids.Reverse(), 1]);
+        await AddFile(1, 1);
+        await _backfill.RunAsync(full: false, CancellationToken.None);
+
+        _history.Chat(2000000);
+        foreach (var i in Enumerable.Range(1, 25))
+            await AddFile(100 + i, 5000000 + i, createdAt: FakeHistory.DateOf(1000000 + i * 10));
+
+        await _backfill.RunAsync(full: false, CancellationToken.None);
+        var first = _history.DateCalls;
+        await _backfill.RunAsync(full: false, CancellationToken.None);
+
+        Assert.True(first > 0 && first < 25);
+        Assert.True(_history.DateCalls > first);
+    }
+
+    [Fact]
     public async Task Resolve_RunsAPassAndReturnsTheIdsItFilled()
     {
         _history.Chat(300, 200, 100);

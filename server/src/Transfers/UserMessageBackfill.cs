@@ -152,8 +152,8 @@ public sealed class UserMessageBackfill
             var behind = missing.Where(m => !matched.Contains(m.FileId) && !_lookedUp.Contains(m.FileId)).ToList();
             if (behind.Count > 0)
             {
-                var (found, read) = await _lookup.ReadAroundAsync(behind, ct);
-                foreach (var row in behind) _lookedUp.Add(row.FileId);
+                var (found, read, attempted) = await _lookup.ReadAroundAsync(behind, ct);
+                _lookedUp.UnionWith(attempted);
                 var extra = UserMessageMatcher.Match(found, behind);
                 updated += await ApplyAsync(extra, ct);
                 updates.AddRange(extra);
