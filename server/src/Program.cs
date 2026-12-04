@@ -37,6 +37,9 @@ var api = app.MapGroup("/api");
 // The bot, the account and the background loops; 503 when the bot cannot do its job
 HealthEndpoints.Map(api);
 
+// Counters for the web's navigation: pending watched files, queues, orphans and a cached Jellyfin check
+StatusEndpoints.Map(api);
+
 api.MapGet("/version", (AppVersion version) => Results.Ok(new { version = version.Current }));
 
 // Telegram previews of a collection or a season

@@ -189,7 +189,9 @@ For local development of the web, `npm run dev` in `web/` starts Vite with hot r
 
 ## Health
 
-`GET /api/health` reports the Telegram bot, the account session and every background loop (downloads, uploads, the downloads folder watcher, watch resume, the task queue, the Telegram heartbeat and the Jellyfin backup). The heartbeat pings Telegram through the bot every minute. It answers `503` when the bot failed to start, is still starting after 5 minutes, Telegram has not answered the heartbeat for 3 minutes, or a loop crashed or stopped, and the container's `HEALTHCHECK` turns `unhealthy` with it. A bot left off on purpose (no `TELEGRAM_*` variables) or an account without a saved session are only warnings, so the web stays healthy. The same report is shown under **Settings → Bot Status**.
+`GET /api/health` reports the Telegram bot, the account session and every background loop (downloads, uploads, the downloads folder watcher, watch resume, the task queue, the Telegram heartbeat and the Jellyfin backup). The heartbeat pings Telegram through the bot every minute. It answers `503` when the bot failed to start, is still starting after 5 minutes, Telegram has not answered the heartbeat for 3 minutes, or a loop crashed or stopped, and the container's `HEALTHCHECK` turns `unhealthy` with it. A bot left off on purpose (no `TELEGRAM_*` variables) or an account without a saved session are only warnings, so the web stays healthy. The same report is shown under **System → Health**, and the sidebar turns it into a short verdict.
+
+`GET /api/status` returns the counters the web's navigation polls every 15 seconds: watched files still pending in the downloads folder, downloads and uploads split into running, queued and failed, collections matched to nothing, and a Jellyfin check (an authenticated `System/Info` request with the server's token, cached for 30 seconds).
 
 ## Security
 

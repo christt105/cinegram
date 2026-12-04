@@ -80,6 +80,35 @@ public class JellyfinClient : IJellyfinClient, IDisposable
     }
 
     /// <summary>
+    /// Asks Jellyfin for its system information, which needs a valid token, and reports whether it
+    /// answered and accepted the token. Never throws for a network failure or a timeout.
+    /// </summary>
+    public async Task<JellyfinConnection> CheckConnectionAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var response = await _http.GetAsync("System/Info", HttpCompletionOption.ResponseHeadersRead,
+                cancellationToken);
+            if (response.IsSuccessStatusCode)
+                return new JellyfinConnection(true, true, true, null);
+
+            var code = (int)response.StatusCode;
+            var error = code is 401 or 403
+                ? $"Jellyfin rejected the token ({code})"
+                : $"Jellyfin answered {code}";
+            return new JellyfinConnection(true, true, false, error);
+        }
+        catch (HttpRequestException ex)
+        {
+            return new JellyfinConnection(true, false, false, $"Jellyfin unreachable: {ex.Message}");
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new JellyfinConnection(true, false, false, "Jellyfin did not answer in time");
+        }
+    }
+
+    /// <summary>
     /// Reads the movie and show libraries Jellyfin knows about, one entry per configured folder.
     /// Libraries of any other kind (music, photos, ...) are left out: Cinegram never reads from
     /// them, so their paths not resolving here is not a misconfiguration.
