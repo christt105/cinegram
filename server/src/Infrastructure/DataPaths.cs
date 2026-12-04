@@ -29,5 +29,7 @@ public sealed record DataPaths(string Root, string Database, string Temp)
 
     public string JellyfinBackupHistory => Path.Combine(Root, "jellyfin-backup-history.json");
 
+    public string UserMessageScanWatermark => Path.Combine(Root, "user-message-scan-watermark");
+
     public string DatabaseBackupLastRun => Path.Combine(Root, "database-backup-last-run");
 }

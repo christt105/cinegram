@@ -10,7 +10,7 @@ namespace Cinegram.TelegramBot;
 /// The session is created out of band by <see cref="Cinegram.TelegramBot.ConsoleAuth"/>; this service only
 /// restores it, because Telegram invalidates login codes sent through a chat.
 /// </summary>
-public class UserClientService : IDisposable
+public class UserClientService : IBotChatHistory, IDisposable
 {
     private WTelegram.Client? _client;
     private Stream? _sessionStream;
@@ -119,6 +119,32 @@ public class UserClientService : IDisposable
             SessionProblem = ex.Message;
             return false;
         }
+    }
+
+    bool IBotChatHistory.IsAvailable => IsAuthenticated && _client != null && _botPeer != null;
+
+    /// <summary>
+    /// Reads a page of the chat with the bot, newest first, keeping the messages that carry a document.
+    /// Telegram's flood waits are served by the client itself, so a call can take a while.
+    /// </summary>
+    public async Task<HistoryPage> GetPageAsync(int offsetId, int limit, CancellationToken ct)
+    {
+        EnsureReady();
+
+        var history = await _client!.Messages_GetHistory(_botPeer!, offset_id: offsetId, limit: limit)
+            .WaitAsync(ct);
+
+        var messages = history.Messages;
+        if (messages.Length == 0)
+            return HistoryPage.Empty;
+
+        var documents = messages
+            .OfType<Message>()
+            .Where(m => m.media is MessageMediaDocument { document: Document })
+            .Select(m => new ChatDocument(m.id, ((Document)((MessageMediaDocument)m.media).document).id))
+            .ToList();
+
+        return new HistoryPage(documents, messages.Length, messages.Max(m => m.ID), messages.Min(m => m.ID));
     }
 
     // ── File operations ─────────────────────────────────────────────────────
