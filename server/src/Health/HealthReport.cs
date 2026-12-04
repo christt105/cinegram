@@ -1,3 +1,4 @@
+using Cinegram.Backups;
 using Cinegram.Infrastructure;
 using Cinegram.TelegramBot;
 
@@ -14,7 +15,8 @@ public sealed record HealthReport(
     IReadOnlyList<string> Warnings,
     BotReport Bot,
     AccountReport? Account,
-    IReadOnlyList<LoopReport> Loops)
+    IReadOnlyList<LoopReport> Loops,
+    DatabaseBackupState? DatabaseBackup = null)
 {
     /// <summary>How long the bot may take to start before that counts as a problem.</summary>
     public static readonly TimeSpan StartupGrace = TimeSpan.FromMinutes(5);
@@ -24,8 +26,10 @@ public sealed record HealthReport(
 
     public bool Healthy => Problems.Count == 0;
 
+    /// <param name="databaseBackup">The periodic database backup's latest outcome, when it is configured.
+    /// A failed run is a warning: the bot keeps working without it.</param>
     public static HealthReport Build(BotReport bot, AccountReport? account, IReadOnlyList<LoopReport> loops,
-        DateTimeOffset now)
+        DateTimeOffset now, DatabaseBackupState? databaseBackup = null)
     {
         var problems = new List<string>();
         var warnings = new List<string>();
@@ -65,12 +69,15 @@ public sealed record HealthReport(
         else if (account?.Session == AccountSession.Failed)
             warnings.Add($"The account session could not be resumed: {account.Problem}");
 
+        if (databaseBackup?.Problem is { } backupProblem)
+            warnings.Add($"The last database backup failed: {backupProblem}");
+
         var status = problems.Count > 0 ? HealthVerdict.Unhealthy
             : bot.State == TelegramStatus.State.Starting ? HealthVerdict.Starting
             : bot.State == TelegramStatus.State.Disabled ? HealthVerdict.Disabled
             : HealthVerdict.Ok;
 
-        return new HealthReport(status, problems, warnings, bot, account, loops);
+        return new HealthReport(status, problems, warnings, bot, account, loops, databaseBackup);
     }
 }
 

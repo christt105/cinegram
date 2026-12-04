@@ -126,6 +126,9 @@ All configuration lives in `.env` (see `.env.example` for the template).
 | `JELLYFIN_BACKUP_INTERVAL_HOURS` | How often to back up, in hours (defaults `168`, i.e. weekly; minimum `1`). |
 | `JELLYFIN_BACKUP_CHAT_ID` | Telegram chat backups are sent to (defaults to the owner's chat, the first id in `TELEGRAM_AUTH_USER_ID`). |
 | `JELLYFIN_BACKUP_RETAIN` | How many of the most recent backups to keep in the chat; older ones are deleted as new ones land (defaults `4`). `0` or negative keeps every backup ever sent. |
+| `DATABASE_BACKUP_DIR`   | Enables periodic backups of Cinegram's own state when set, to a directory inside the container that must already exist (for example one under `/data/media`). Unset by default, backups off. See [Database backups](#database-backups). |
+| `DATABASE_BACKUP_INTERVAL_HOURS` | How often to back up, in hours (defaults `24`; minimum `1`). |
+| `DATABASE_BACKUP_RETAIN` | How many backup sets to keep in `DATABASE_BACKUP_DIR`; older ones are deleted as new ones land (defaults `14`). `0` or negative keeps every set. |
 | `PUID` / `PGID`         | User/group IDs the container runs as, so they can write to the host media directories (defaults `1000:1000`). |
 | `WEB_PORT`              | Host port for the web panel (defaults `5173`). Change it if the port is already in use.          |
 | `CINEGRAM_TAG`          | Image tag to deploy (defaults `latest`; pin to an exact release like `v1.2.0`, to a major line like `v1` to auto-track its patches/minors, or to `pr-18` to try a pull request). |
@@ -161,6 +164,22 @@ Cinegram can periodically archive Jellyfin's own state, not the media library, a
 3. The archive is a gzipped tar, built and sent without ever touching the media library or leaving a copy on disk afterwards.
 4. A container that has never backed up runs one right away; one restarting mid-interval waits out the remainder instead of backing up on every boot, tracked in `appdata/jellyfin-backup-last-run`.
 5. Only the most recent `JELLYFIN_BACKUP_RETAIN` backups (default `4`) are kept in the chat: sending a new one deletes the oldest beyond that count, so a backup left running for years doesn't fill the chat history. Set it to `0` or a negative number to keep every backup ever sent instead.
+
+## Database backups
+
+Cinegram can periodically copy its own state to a directory, so a broken disk or a bad migration does not cost the library. Off by default; set `DATABASE_BACKUP_DIR` to turn it on. Nothing is ever sent to Telegram.
+
+1. Point `DATABASE_BACKUP_DIR` at a directory inside the container that already exists, normally on another disk mounted under `/data/media`. A missing directory is reported as a failed run instead of being created, so an unmounted disk does not silently fill the container.
+2. Each run writes one set, a directory named `cinegram-YYYYMMDD-HHMMSS` (UTC), holding:
+   - `database.db`: a consistent snapshot of the main database taken with `VACUUM INTO`, safe while Cinegram is running.
+   - `bot.sqlite`: the bot's own state, copied through the SQLite backup API on a separate connection. Skipped when the bot has never run.
+   - `user_client.session`: the account session, when there is one. It is a credential: the set and every file in it are readable by the container user only (`0700`/`0600`).
+3. The set is built in a hidden `.cinegram-YYYYMMDD-HHMMSS.tmp` directory next to it and renamed into place only once complete, so a crash never leaves a partial set behind; leftovers from an interrupted run are removed on the next one.
+4. Only the most recent `DATABASE_BACKUP_RETAIN` sets (default `14`) are kept. Retention only ever deletes directories whose name matches that exact pattern; anything else in the folder is left alone.
+5. Like the Jellyfin backup, a container that has never backed up runs one right away, and one restarting mid-interval waits out the remainder, tracked in `appdata/database-backup-last-run`.
+6. Every run is logged with a `[DatabaseBackup]` tag. `GET /api/health` lists the `DatabaseBackup` loop and the latest outcome under `database_backup`, and a failed run shows up in its `warnings` (without making the container unhealthy).
+
+To restore, stop the container, copy `database.db` (and `bot.sqlite` / `user_client.session` if needed) from a set into `appdata/db/` and `appdata/`, removing any stale `database.db-wal` / `database.db-shm`, and start it again.
 
 ## Importing from the downloads folder
 

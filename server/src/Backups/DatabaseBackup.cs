@@ -15,8 +15,7 @@ public class DatabaseBackup(IDbContextFactory<CinegramDb> dbFactory)
         var path = Path.Combine(Path.GetTempPath(), $"cinegram-backup-{Guid.NewGuid():N}.db");
         try
         {
-            await using var db = await dbFactory.CreateDbContextAsync(ct);
-            await db.Database.ExecuteSqlRawAsync("VACUUM INTO {0}", [path], ct);
+            await WriteSnapshotAsync(path, ct);
             return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Delete, 81920,
                 FileOptions.Asynchronous | FileOptions.DeleteOnClose);
         }
@@ -25,5 +24,13 @@ public class DatabaseBackup(IDbContextFactory<CinegramDb> dbFactory)
             File.Delete(path);
             throw;
         }
+    }
+
+    /// <summary>Writes a snapshot to <paramref name="path"/> with <c>VACUUM INTO</c>, which
+    /// refuses to overwrite an existing file.</summary>
+    public async Task WriteSnapshotAsync(string path, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("VACUUM INTO {0}", [path], ct);
     }
 }

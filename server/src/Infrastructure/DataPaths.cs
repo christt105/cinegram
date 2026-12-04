@@ -2,7 +2,7 @@ namespace Cinegram.Infrastructure;
 
 /// <summary>
 /// Where Cinegram keeps its own state, all under one data directory (<c>/data</c> in the image):
-/// the database, the Telegram sessions, transfer scratch space and the Jellyfin backup bookkeeping.
+/// the database, the Telegram sessions, transfer scratch space and the backup bookkeeping.
 /// </summary>
 public sealed record DataPaths(string Root, string Database, string Temp)
 {
@@ -28,4 +28,6 @@ public sealed record DataPaths(string Root, string Database, string Temp)
     public string JellyfinBackupLastRun => Path.Combine(Root, "jellyfin-backup-last-run");
 
     public string JellyfinBackupHistory => Path.Combine(Root, "jellyfin-backup-history.json");
+
+    public string DatabaseBackupLastRun => Path.Combine(Root, "database-backup-last-run");
 }

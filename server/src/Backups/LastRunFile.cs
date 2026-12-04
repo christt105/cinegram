@@ -11,10 +11,13 @@ namespace Cinegram.Backups;
 public sealed class LastRunFile
 {
     private readonly string _path;
+    private readonly string _logTag;
 
-    public LastRunFile(string path)
+    /// <param name="logTag">The tag in front of this file's warnings, naming the backup it belongs to.</param>
+    public LastRunFile(string path, string logTag = "JellyfinBackup")
     {
         _path = path;
+        _logTag = logTag;
     }
 
     /// <summary>Returns the stored timestamp, or null when there is none or it cannot be read.</summary>
@@ -28,12 +31,12 @@ public sealed class LastRunFile
             if (DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
                 return parsed.ToUniversalTime();
 
-            Log.Warning($"[JellyfinBackup] Ignoring unreadable timestamp '{raw}' in {_path}.");
+            Log.Warning($"[{_logTag}] Ignoring unreadable timestamp '{raw}' in {_path}.");
             return null;
         }
         catch (Exception ex)
         {
-            Log.Warning($"[JellyfinBackup] Could not read {_path}: {ex.Message}");
+            Log.Warning($"[{_logTag}] Could not read {_path}: {ex.Message}");
             return null;
         }
     }
@@ -49,7 +52,7 @@ public sealed class LastRunFile
         }
         catch (Exception ex)
         {
-            Log.Warning($"[JellyfinBackup] Could not write {_path}: {ex.Message}");
+            Log.Warning($"[{_logTag}] Could not write {_path}: {ex.Message}");
         }
     }
 }

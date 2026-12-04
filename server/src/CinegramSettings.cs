@@ -22,7 +22,8 @@ public sealed record CinegramSettings(
     TransferTuning Transfers,
     TmdbSettings Tmdb,
     JellyfinSettings Jellyfin,
-    JellyfinBackupOptions? JellyfinBackup)
+    JellyfinBackupOptions? JellyfinBackup,
+    DatabaseBackupOptions? DatabaseBackup)
 {
     public static CinegramSettings Read(Func<string, string?> read, string dataRoot = DataPaths.DefaultRoot)
     {
@@ -38,7 +39,8 @@ public sealed record CinegramSettings(
             TransferTuning.Read(read),
             TmdbSettings.Read(read),
             JellyfinSettings.Read(read, library),
-            telegram is null ? null : JellyfinBackupOptions.FromEnvironment(read, telegram.OwnerUserId));
+            telegram is null ? null : JellyfinBackupOptions.FromEnvironment(read, telegram.OwnerUserId),
+            DatabaseBackupOptions.FromEnvironment(read));
     }
 
     /// <summary>What the process is going to run with, for the startup log. No secrets.</summary>
@@ -63,5 +65,8 @@ public sealed record CinegramSettings(
         yield return JellyfinBackup is null
             ? "[Settings] Jellyfin backup: off (needs JELLYFIN_BACKUP_DIR and the bot)."
             : $"[Settings] Jellyfin backup: {JellyfinBackup.AppDataDir} every {JellyfinBackup.Interval.TotalHours}h, keeping {JellyfinBackup.Retain}.";
+        yield return DatabaseBackup is null
+            ? "[Settings] Database backup: off (needs DATABASE_BACKUP_DIR)."
+            : $"[Settings] Database backup: {DatabaseBackup.Directory} every {DatabaseBackup.Interval.TotalHours}h, keeping {DatabaseBackup.Retain}.";
     }
 }
