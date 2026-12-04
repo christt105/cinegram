@@ -5,6 +5,7 @@ using Cinegram.Infrastructure;
 using Cinegram.Jellyfin;
 using Cinegram.Library;
 using Cinegram.TelegramBot;
+using Cinegram.Titles;
 using Cinegram.Transfers;
 using Cinegram.Watch;
 
@@ -56,6 +57,9 @@ TransferEndpoints.Map(api);
 
 // The library: movies, series, collections, files and TMDB search
 CatalogEndpoints.Map(api);
+
+// The title page: Jellyfin or TMDB info and which Jellyfin files already have a copy
+TitleEndpoints.Map(api);
 
 // How many episodes of each Jellyfin series have a copy on Telegram
 CoverageEndpoints.Map(api);
