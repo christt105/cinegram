@@ -13,7 +13,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Xunit;
 using Cinegram.Data;
+using Cinegram.Jellyfin;
 using Cinegram.Tests.Data;
+using Cinegram.Tests.Jellyfin;
 using Cinegram.Transfers;
 
 namespace Cinegram.Tests.Transfers;
@@ -26,6 +28,7 @@ public class TransferTasksTests : IAsyncLifetime
     private WebApplication _app = null!;
     private HttpClient _http = null!;
     private int _nextMessageId = 5000;
+    private IReadOnlyList<JellyfinItem> _jellyfinSeries = [];
 
     public async Task InitializeAsync()
     {
@@ -38,6 +41,9 @@ public class TransferTasksTests : IAsyncLifetime
         builder.Services.AddDbContextFactory<CinegramDb>(o => o.UseSqlite(CinegramDb.ConnectionString(path)));
         builder.Services.AddSingleton<TransferCancellation>();
         builder.Services.AddSingleton<TransferTasks>();
+        builder.Services.AddSingleton(new JellyfinSettings(null, null, [new PathMapping("/jellyfin/media", _dir)]));
+        builder.Services.AddSingleton(new JellyfinSeriesDirectory(new StubJellyfinClient(() => _jellyfinSeries)));
+        builder.Services.AddSingleton<TransferListing>();
         _app = builder.Build();
         TransferEndpoints.Map(_app);
         await _app.StartAsync();
@@ -503,9 +509,9 @@ public class TransferTasksTests : IAsyncLifetime
         await _tasks.EnqueueCollectionAsync(collection.Id, "v2");
 
         var task = Assert.Single((await Json(await _http.GetAsync("/tasks/downloads"))).EnumerateArray());
-        Assert.Equal(
-            ["id", "collection_id", "name_suffix", "status", "progress", "error_message", "created_at", "completed_at"],
-            task.EnumerateObject().Select(p => p.Name));
+        Assert.Superset(
+            new HashSet<string> { "id", "collection_id", "name_suffix", "status", "progress", "error_message", "created_at", "completed_at" },
+            task.EnumerateObject().Select(p => p.Name).ToHashSet());
         Assert.Equal("v2", task.GetProperty("name_suffix").GetString());
     }
 
@@ -567,7 +573,7 @@ public class TransferTasksTests : IAsyncLifetime
         Assert.Equal("boom", queue[0].GetProperty("error_message").GetString());
         Assert.Equal(
             ["id", "jellyfin_id", "tmdb_id", "media_type", "path", "title", "year", "status", "progress",
-                "error_message", "created_at", "completed_at"],
+                "error_message", "created_at", "completed_at", "size_bytes", "queue_position", "jellyfin_link_id", "series_title"],
             queue[0].EnumerateObject().Select(p => p.Name));
         Assert.Equal(3, (await Json(await _http.GetAsync("/tasks/uploads"))).GetArrayLength());
     }
@@ -643,6 +649,113 @@ public class TransferTasksTests : IAsyncLifetime
         Assert.Equal("completed", (await _tasks.ListUploadsAsync())[1].Status);
         Assert.Single(await _tasks.ClaimPendingDownloadsAsync());
     }
+
+    [Fact]
+    public async Task DownloadQueue_DescribesSizePositionAndTheCataloguePage()
+    {
+        var movie = await MovieCollection();
+        await Add(new TelegramFile { MessageId = _nextMessageId++, Filename = "part2.mkv", Filesize = 500, CollectionId = movie.Id });
+        var (series, season, episode) = await Show(2, 5);
+        var episodeCollection = await Add(new Collection { EpisodeId = episode.Id, Files = [File()] });
+        var seasonPack = await Add(new Collection { SeasonId = season.Id, Files = [File(), File()] });
+        foreach (var id in new[] { movie.Id, episodeCollection.Id, seasonPack.Id })
+            await _tasks.EnqueueCollectionAsync(id);
+        var rows = await DownloadRows();
+        await _tasks.UpdateDownloadAsync(rows[0].Id, "failed", 0, "boom");
+
+        var queue = (await Json(await _http.GetAsync("/downloads/queue"))).EnumerateArray().ToList();
+
+        Assert.Equal([1048576L + 500, 1048576L, 2 * 1048576L], queue.Select(t => t.GetProperty("size_bytes").GetInt64()));
+        Assert.Equal([null, 1, 2], queue.Select(t => Int(t, "queue_position")));
+        Assert.Equal(["movie", "episode", "season"], queue.Select(t => t.GetProperty("media_type").GetString()));
+        Assert.Equal(movie.MovieId, Int(queue[0], "movie_id"));
+        Assert.Equal((series.Id, 2, 5), (Int(queue[1], "series_id"), Int(queue[1], "season_number"), Int(queue[1], "episode_number")));
+        Assert.Equal((series.Id, 2, (int?)null), (Int(queue[2], "series_id"), Int(queue[2], "season_number"), Int(queue[2], "episode_number")));
+        Assert.All(queue, t => Assert.True(t.GetProperty("created_at").GetDateTime() > DateTime.UtcNow.AddMinutes(-5)));
+        Assert.Superset(
+            new HashSet<string> { "id", "collection_id", "title", "version", "status", "progress", "error_message" },
+            queue[0].EnumerateObject().Select(p => p.Name).ToHashSet());
+    }
+
+    [Fact]
+    public async Task DownloadHistory_ListsEveryTaskWithItsTitleAndDates()
+    {
+        var movie = await MovieCollection();
+        await _tasks.EnqueueCollectionAsync(movie.Id);
+        var claimed = Assert.Single(await _tasks.ClaimPendingDownloadsAsync());
+        await _tasks.CompleteDownloadAsync(claimed.TaskId, movie.Id, "/movies/Mugen Train.mkv");
+        await _tasks.EnqueueCollectionAsync(movie.Id);
+        var loose = await Add(new Collection { Name = "Loose", Files = [File()] });
+        var gone = await Add(new Cinegram.Data.DownloadTask { CollectionId = loose.Id, Status = "failed", ErrorMessage = "gone" });
+        await using (var db = await _db.CreateDbContextAsync())
+        {
+            await db.Database.OpenConnectionAsync();
+            await db.Database.ExecuteSqlRawAsync("PRAGMA foreign_keys = OFF");
+            await db.Files.Where(f => f.CollectionId == loose.Id).ExecuteDeleteAsync();
+            await db.Collections.Where(c => c.Id == loose.Id).ExecuteDeleteAsync();
+        }
+
+        var history = (await Json(await _http.GetAsync("/tasks/downloads"))).EnumerateArray().ToList();
+
+        Assert.Equal(3, history.Count);
+        Assert.Equal(("Mugen Train", "completed", (int?)null), (history[0].GetProperty("title").GetString(),
+            history[0].GetProperty("status").GetString(), Int(history[0], "queue_position")));
+        Assert.Equal(JsonValueKind.String, history[0].GetProperty("completed_at").ValueKind);
+        Assert.Equal(1, Int(history[1], "queue_position"));
+        Assert.Equal((gone.Id, "Unknown", (int?)null), (history[2].GetProperty("id").GetInt32(),
+            history[2].GetProperty("title").GetString(), Int(history[2], "size_bytes")));
+        Assert.Superset(
+            new HashSet<string> { "id", "collection_id", "name_suffix", "status", "progress", "error_message", "created_at", "completed_at" },
+            history[0].EnumerateObject().Select(p => p.Name).ToHashSet());
+    }
+
+    [Fact]
+    public async Task UploadQueue_MeasuresWhatTheUploaderSendsAndNumbersTheQueue()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_dir, "Show", "Season 1"));
+        await System.IO.File.WriteAllBytesAsync(Path.Combine(folder.FullName, "e1.mkv"), new byte[300]);
+        await System.IO.File.WriteAllBytesAsync(Path.Combine(folder.FullName, "e2.MP4"), new byte[200]);
+        await System.IO.File.WriteAllBytesAsync(Path.Combine(folder.FullName, "e1.srt"), new byte[50]);
+        foreach (var (id, path) in new[]
+                 {
+                     ("folder", "/jellyfin/media/Show"), ("file", "/jellyfin/media/Show/Season 1/e1.mkv"),
+                     ("missing", "/jellyfin/media/Nope.mkv"), ("failed", "/jellyfin/media/Show/Season 1/e2.MP4"),
+                 })
+            await _http.PostAsJsonAsync("/uploads/enqueue", new { jellyfin_id = id, media_type = "movie", path, title = id });
+        await _tasks.UpdateUploadAsync((await _tasks.ListUploadsAsync())[3].Id, "failed", 0, "boom");
+
+        var queue = (await Json(await _http.GetAsync("/uploads/queue"))).EnumerateArray().ToList();
+
+        Assert.Equal([500L, 300L, null, 200L], queue.Select(t => Long(t, "size_bytes")));
+        Assert.Equal([1, 2, 3, null], queue.Select(t => Int(t, "queue_position")));
+        Assert.All(queue, t => Assert.Equal(t.GetProperty("jellyfin_id").GetString(), t.GetProperty("jellyfin_link_id").GetString()));
+    }
+
+    [Fact]
+    public async Task UploadLinks_PointSeasonsAndEpisodesAtTheirSeries()
+    {
+        _jellyfinSeries = [new JellyfinItem("jf-series", "Attack on Titan", "/shows/aot", new Dictionary<string, string> { ["Tmdb"] = "1429" })];
+        foreach (var (id, tmdb, type) in new[]
+                 {
+                     ("jf-series", (int?)1429, "series"), ("jf-episode", 1429, "series"), ("jf-other", 7, "series"),
+                     ("jf-movie", 1429, "movie"),
+                 })
+            await _http.PostAsJsonAsync("/uploads/enqueue",
+                new { jellyfin_id = id, tmdb_id = tmdb, media_type = type, path = "/nowhere", title = id });
+
+        var history = (await Json(await _http.GetAsync("/tasks/uploads"))).EnumerateArray().ToList();
+
+        Assert.Equal(["jf-series", "jf-series", "jf-other", "jf-movie"],
+            history.Select(t => t.GetProperty("jellyfin_link_id").GetString()));
+        Assert.Equal(["Attack on Titan", "Attack on Titan", null, null],
+            history.Select(t => t.GetProperty("series_title").GetString()));
+    }
+
+    private static int? Int(JsonElement row, string name) =>
+        row.GetProperty(name).ValueKind == JsonValueKind.Null ? null : row.GetProperty(name).GetInt32();
+
+    private static long? Long(JsonElement row, string name) =>
+        row.GetProperty(name).ValueKind == JsonValueKind.Null ? null : row.GetProperty(name).GetInt64();
 
     [Fact]
     public void Routes_KeepTheContractTheWebUses()

@@ -50,6 +50,8 @@ public static class CinegramServices
         services.AddSingleton<SystemStatus>();
         if (settings.Jellyfin is { Url: { } jellyfinUrl, Token: { } jellyfinToken })
             services.AddSingleton<IJellyfinClient>(_ => new JellyfinClient(jellyfinUrl, jellyfinToken));
+        services.AddSingleton(sp => new JellyfinSeriesDirectory(sp.GetService<IJellyfinClient>()));
+        services.AddSingleton<TransferListing>();
         services.AddSingleton(sp => new CoverageReport(sp.GetRequiredService<Catalog>(), sp.GetService<IJellyfinClient>()));
         services.AddHostedService<StartupChecks>();
         return services;

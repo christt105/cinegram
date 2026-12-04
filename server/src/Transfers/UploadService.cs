@@ -180,12 +180,11 @@ public class UploadService
             }
 
             // 2. Discover video files to upload
-            var videoExtensions = new[] { ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm" };
             var filesToUpload = new List<string>();
 
             if (File.Exists(localPath))
             {
-                if (videoExtensions.Contains(Path.GetExtension(localPath).ToLowerInvariant()))
+                if (UploadFiles.IsVideo(localPath))
                 {
                     filesToUpload.Add(localPath);
                 }
@@ -193,7 +192,7 @@ public class UploadService
             else if (Directory.Exists(localPath))
             {
                 var discovered = Directory.GetFiles(localPath, "*.*", SearchOption.AllDirectories)
-                    .Where(f => videoExtensions.Contains(Path.GetExtension(f).ToLowerInvariant()))
+                    .Where(UploadFiles.IsVideo)
                     .OrderBy(f => f)
                     .ToList();
                 filesToUpload.AddRange(discovered);
