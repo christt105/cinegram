@@ -30,9 +30,14 @@
     <div class="filter-group">
       <span v-if="stacked" :id="`${uid}-sort`" class="filter-label">Sort by</span>
       <div class="segmented" role="group" :aria-label="stacked ? undefined : 'Sort by'" :aria-labelledby="stacked ? `${uid}-sort` : undefined">
-        <button type="button" :class="{ active: sortBy === 'latest_added' }" :aria-pressed="sortBy === 'latest_added'" @click="sortBy = 'latest_added'">Latest</button>
-        <button type="button" :class="{ active: sortBy === 'popular' }" :aria-pressed="sortBy === 'popular'" @click="sortBy = 'popular'">Popular</button>
-        <button type="button" :class="{ active: sortBy === 'alphabetical' }" :aria-pressed="sortBy === 'alphabetical'" @click="sortBy = 'alphabetical'">A-Z</button>
+        <button
+          v-for="option in sortOptions(type)"
+          :key="option.value"
+          type="button"
+          :class="{ active: sortBy === option.value }"
+          :aria-pressed="sortBy === option.value"
+          @click="sortBy = option.value"
+        >{{ option.label }}</button>
       </div>
     </div>
   </div>
@@ -40,7 +45,7 @@
 
 <script setup lang="ts">
 import { useId } from 'vue'
-import type { BackupFilter, PresenceFilter, SortBy, TelegramFilter } from './catalogFilters'
+import { sortOptions, type BackupFilter, type PresenceFilter, type SortBy, type TelegramFilter } from './catalogFilters'
 
 /** The type, presence, backup and sort toggles of a catalogue list, inline in a row or stacked with visible labels. */
 defineProps<{

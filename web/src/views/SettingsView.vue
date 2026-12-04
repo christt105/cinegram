@@ -22,23 +22,7 @@
         </div>
       </div>
 
-      <!-- Library Statistics Card -->
-      <div class="glass-panel settings-card" style="padding: 1.5rem; display: flex; flex-direction: column; gap: 1rem;">
-        <h2>Library Statistics</h2>
-        <div class="status-item" style="display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 0.5rem;">
-          <span class="label" style="color: var(--text-secondary);">Movies in Telegram:</span>
-          <span class="value" style="font-weight: 600;">{{ telegramMovies ? telegramMovies.length : 0 }}</span>
-        </div>
-        <div class="status-item" style="display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 0.5rem;">
-          <span class="label" style="color: var(--text-secondary);">Series in Telegram:</span>
-          <span class="value" style="font-weight: 600;">{{ telegramSeries ? telegramSeries.length : 0 }}</span>
-        </div>
-        <div class="status-item" style="display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 0.5rem;">
-          <span class="label" style="color: var(--text-secondary);">Total Jellyfin Items:</span>
-          <span class="value" style="font-weight: 600;">{{ jellyfinItems ? jellyfinItems.length : 0 }}</span>
-        </div>
-      </div>
-
+      <LibraryStatsCard :jellyfin-items="jellyfinItems" :telegram-movies="telegramMovies" :telegram-series="telegramSeries" />
 
       <!-- About Card -->
       <div class="glass-panel settings-card" style="padding: 1.5rem; display: flex; flex-direction: column; gap: 1rem;">
@@ -63,7 +47,13 @@
 
       <!-- Maintenance and Anomalies Card -->
       <div class="glass-panel settings-card" style="grid-column: 1 / -1; margin-top: 1.5rem; padding: 1.5rem;">
-        <h2 style="margin-bottom: 0.5rem;">Database & Integrity Maintenance</h2>
+        <h2 style="margin-bottom: 1.25rem;">Maintenance</h2>
+        <div class="maintenance-tools">
+          <DatabaseBackup />
+          <ForwardSourcesTable />
+        </div>
+
+        <h3 class="anomalies-heading">Anomalies</h3>
         <p style="color: var(--text-secondary); margin-bottom: 1.5rem; font-size: 0.95rem;">
           Collections or files that could not be correctly matched to any TMDB movie or series are shown here (orphaned records/anomalies).
         </p>
@@ -83,7 +73,7 @@
             </label>
             
             <div style="display: flex; gap: 0.75rem;">
-              <button @click="identifyBatch" :disabled="selectedOrphanIds.length === 0" class="glass-button" style="background: rgba(214, 186, 255, 0.14); border-color: rgba(214, 186, 255, 0.30); color: #d6baff; padding: 6px 12px; font-size: 0.85rem; border-radius: 8px;" :style="{ opacity: selectedOrphanIds.length === 0 ? 0.5 : 1 }">
+              <button @click="batchDialogOpen = true" :disabled="selectedOrphanIds.length === 0" class="glass-button" style="background: rgba(214, 186, 255, 0.14); border-color: rgba(214, 186, 255, 0.30); color: #d6baff; padding: 6px 12px; font-size: 0.85rem; border-radius: 8px;" :style="{ opacity: selectedOrphanIds.length === 0 ? 0.5 : 1 }">
                 <Search :size="16" aria-hidden="true" /> Batch Identify
               </button>
               <button @click="deleteBatch" :disabled="selectedOrphanIds.length === 0" class="glass-button danger" style="background: rgba(255, 180, 171, 0.12); border-color: rgba(255, 180, 171, 0.30); color: #ffb4ab; padding: 6px 12px; font-size: 0.85rem; border-radius: 8px;" :style="{ opacity: selectedOrphanIds.length === 0 ? 0.5 : 1 }">
@@ -126,6 +116,15 @@
       </div>
     </div>
 
+    <TmdbIdDialog
+      v-if="batchDialogOpen"
+      title="Batch identify"
+      :description="`Link the ${selectedOrphanIds.length} selected ${selectedOrphanIds.length === 1 ? 'collection' : 'collections'} to one TMDB movie or series.`"
+      :busy="identifyingBatch"
+      @close="batchDialogOpen = false"
+      @submit="identifyBatch"
+    />
+
     <!-- TMDB Search Modal -->
     <BaseModal v-if="searchModalOpen" title="Search in TMDB" @close="searchModalOpen = false">
       <div style="color: #a1a1aa; font-size: 0.85rem; word-break: break-all;">
@@ -147,6 +146,10 @@ import { Github, Check, Search, Trash2 } from 'lucide-vue-next';
 import BaseModal from '../components/BaseModal.vue';
 import SystemHealthCard from '../components/settings/SystemHealthCard.vue';
 import TmdbSearchPanel from '../components/tmdb/TmdbSearchPanel.vue';
+import LibraryStatsCard from '../components/settings/LibraryStatsCard.vue';
+import DatabaseBackup from '../components/settings/DatabaseBackup.vue';
+import ForwardSourcesTable from '../components/settings/ForwardSourcesTable.vue';
+import TmdbIdDialog from '../components/settings/TmdbIdDialog.vue';
 import type { TmdbSearchResult } from '../composables/useTmdbSearch';
 
 const props = defineProps<{
@@ -264,16 +267,12 @@ const selectTMDBResult = async (result: TmdbSearchResult) => {
   }
 };
 
-const identifyBatch = async () => {
+const batchDialogOpen = ref(false);
+const identifyingBatch = ref(false);
+
+const identifyBatch = async (tmdbId: number) => {
   if (selectedOrphanIds.value.length === 0) return;
-  const tmdbIdStr = prompt(`Enter the TMDB ID to identify the ${selectedOrphanIds.value.length} selected collections at once:`);
-  if (!tmdbIdStr) return;
-  const tmdbId = intVal(tmdbIdStr.trim());
-  if (isNaN(tmdbId)) {
-    notify.error("The TMDB ID must be a valid number.");
-    return;
-  }
-  
+  identifyingBatch.value = true;
   try {
     const res = await fetch(`${apiUrl}/maintenance/identify-batch`, {
       method: "POST",
@@ -285,6 +284,7 @@ const identifyBatch = async () => {
     });
     if (res.ok) {
       notify.success("Batch identification completed successfully.");
+      batchDialogOpen.value = false;
       fetchOrphans();
       refreshStatus();
     } else {
@@ -293,6 +293,8 @@ const identifyBatch = async () => {
   } catch (err) {
     console.error(err);
     notify.error("Connection error.");
+  } finally {
+    identifyingBatch.value = false;
   }
 };
 
@@ -321,10 +323,6 @@ const deleteBatch = async () => {
   }
 };
 
-const intVal = (val: string) => {
-  return parseInt(val);
-};
-
 const deleteOrphan = async (colId: number) => {
   if (!(await ask({ title: 'Delete collection', message: 'Are you sure you want to delete this orphaned collection from the database? Its file references will also be removed.', confirmLabel: 'Delete', danger: true }))) return;
   try {
@@ -350,6 +348,24 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.maintenance-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 1.5rem;
+  margin-bottom: 2rem;
+}
+
+.anomalies-heading {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+
+@media (max-width: 900px) {
+  .maintenance-tools {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .orphan-item {
   min-width: 0;
   padding: 1rem;
