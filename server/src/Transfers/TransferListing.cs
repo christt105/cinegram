@@ -89,6 +89,8 @@ public class TransferListing(
         {
             view.MediaType = "movie";
             view.MovieId = movieId;
+            view.TitleMediaType = "movie";
+            view.TmdbId = collection.Movie?.TmdbId;
         }
         else if (collection.EpisodeId is not null)
         {
@@ -96,12 +98,16 @@ public class TransferListing(
             view.SeriesId = collection.Episode?.Season?.SeriesId;
             view.SeasonNumber = collection.Episode?.Season?.SeasonNumber;
             view.EpisodeNumber = collection.Episode?.EpisodeNumber;
+            view.TitleMediaType = "tv";
+            view.TmdbId = collection.Episode?.Season?.Series?.TmdbId;
         }
         else if (collection.SeasonId is not null)
         {
             view.MediaType = "season";
             view.SeriesId = collection.Season?.SeriesId;
             view.SeasonNumber = collection.Season?.SeasonNumber;
+            view.TitleMediaType = "tv";
+            view.TmdbId = collection.Season?.Series?.TmdbId;
         }
 
         return view;

@@ -1,0 +1,20 @@
+.field-label {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-size: 0.85rem;
+  color: var(--on-surface-variant);
+}
+.field-input {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+.field-help {
+  margin: 0.5rem 0 0;
+  font-size: 0.8rem;
+  color: var(--on-surface-variant);
+}

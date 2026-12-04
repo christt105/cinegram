@@ -69,7 +69,7 @@
       v-if="confirmingDownload"
       :series-id="seriesId"
       :series-title="seriesTitle"
-      :season="season"
+      :season="season.season_number"
       @close="confirmingDownload = false"
     />
   </div>

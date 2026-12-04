@@ -75,12 +75,13 @@ export const titleOf = (item: TransferItem): string => {
 }
 
 /**
- * The page the task belongs to: the title page when the upload knows its TMDB id, otherwise the old
+ * The page the task belongs to: the title page when the task knows its TMDB id, otherwise the old
  * catalogue or Jellyfin route, which sends titles with a TMDB id on to their title page.
  */
 export const linkOf = (item: TransferItem): string | null => {
   if (item.direction === 'download') {
     const row = item.row
+    if (row.tmdb_id != null && row.title_media_type) return titlePath(row.title_media_type, row.tmdb_id)
     if (row.movie_id != null) return `/item/movies/${row.movie_id}`
     if (row.series_id != null) return `/item/series/${row.series_id}`
     return null

@@ -32,4 +32,10 @@ public class DownloadTaskView
     [JsonPropertyName("series_id")] public int? SeriesId { get; set; }
     [JsonPropertyName("season_number")] public int? SeasonNumber { get; set; }
     [JsonPropertyName("episode_number")] public int? EpisodeNumber { get; set; }
+
+    /// <summary>The TMDB id of the movie or series, which opens its title page; null when unknown.</summary>
+    [JsonPropertyName("tmdb_id")] public int? TmdbId { get; set; }
+
+    /// <summary>"movie" or "tv", the title page's media type; null once the collection is gone.</summary>
+    [JsonPropertyName("title_media_type")] public string? TitleMediaType { get; set; }
 }

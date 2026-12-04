@@ -346,6 +346,9 @@ export interface DownloadTaskRow {
   series_id: number | null;
   season_number: number | null;
   episode_number: number | null;
+  /** The TMDB id of the movie or series, for its title page. */
+  tmdb_id: number | null;
+  title_media_type: 'movie' | 'tv' | null;
 }
 
 /** An upload task as `/uploads/queue` and `/tasks/uploads` list it. */
@@ -397,17 +400,6 @@ export async function cancelTransfer(direction: TransferDirection, id: number): 
 export async function retryTransfer(direction: TransferDirection, id: number): Promise<void> {
   const res = await fetch(`${apiUrl}/${direction}s/${id}/retry`, { method: 'POST' });
   if (!res.ok) throw new Error(`Retry failed (${res.status})`);
-}
-
-export interface EnqueueResult {
-  status: 'ok' | 'ignored';
-  message?: string;
-}
-
-export async function enqueueSeasonDownload(seriesId: number | string, seasonNumber: number): Promise<EnqueueResult> {
-  const res = await fetch(`${apiUrl}/downloads/enqueue/series/${seriesId}/season/${seasonNumber}`, { method: 'POST' });
-  if (!res.ok) throw new Error(`Enqueue failed (${res.status})`);
-  return res.json();
 }
 
 /** Where the catalogue's files were forwarded from, with their count and total size. */

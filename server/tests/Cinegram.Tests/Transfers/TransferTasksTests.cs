@@ -505,6 +505,29 @@ public class TransferTasksTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task DownloadTasks_CarryTheTmdbIdOfTheirTitlePage()
+    {
+        var movie = await MovieCollection();
+        var (_, season, episode) = await Show(seasonNumber: 2, episodeNumber: 5);
+        var episodeCollection = await Add(new Collection { EpisodeId = episode.Id, Files = [File()] });
+        var seasonCollection = await Add(new Collection { SeasonId = season.Id, Files = [File()] });
+        var loose = await Add(new Collection { Name = "Loose file", Files = [File()] });
+        foreach (var id in new[] { movie.Id, episodeCollection.Id, seasonCollection.Id, loose.Id })
+            await _tasks.EnqueueCollectionAsync(id);
+
+        foreach (var path in new[] { "/downloads/queue", "/tasks/downloads" })
+        {
+            var rows = (await Json(await _http.GetAsync(path))).EnumerateArray().ToList();
+            Assert.Equal(
+                [635302, 1429, 1429, null],
+                rows.Select(t => t.GetProperty("tmdb_id").ValueKind == JsonValueKind.Null ? (int?)null : t.GetProperty("tmdb_id").GetInt32()));
+            Assert.Equal(
+                ["movie", "tv", "tv", null],
+                rows.Select(t => t.GetProperty("title_media_type").GetString()));
+        }
+    }
+
+    [Fact]
     public async Task DownloadTasks_ListEveryRowWithTheBackendFields()
     {
         var collection = await MovieCollection();
