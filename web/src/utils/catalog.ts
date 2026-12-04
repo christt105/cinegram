@@ -29,3 +29,18 @@ export const latestCopy = (collections: readonly TelegramCollection[]): string |
 /** Whether at least one of the collections holds a file. */
 export const hasFiles = (collections: readonly TelegramCollection[] | undefined) =>
   !!collections && collections.some(c => (c.files || []).length > 0)
+
+/**
+ * Backup state of a Jellyfin series: from its episode coverage when Jellyfin lists episodes,
+ * otherwise from whether its Telegram match holds any file.
+ */
+export const seriesBackupState = (
+  coverage: { episodes_total: number; episodes_backed: number } | undefined,
+  match: CatalogItem | undefined,
+): 'backed_up' | 'partial' | 'none' => {
+  if (coverage && coverage.episodes_total > 0) {
+    if (coverage.episodes_backed === coverage.episodes_total) return 'backed_up'
+    return coverage.episodes_backed > 0 ? 'partial' : 'none'
+  }
+  return match && hasFiles(collectionsOf(match)) ? 'backed_up' : 'none'
+}

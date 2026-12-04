@@ -7,6 +7,7 @@
         <p v-if="totalsText" class="content-counts">
           <span>{{ totalsText }}</span>
           <span v-if="isFiltered" class="content-showing">Showing {{ computedItems.length }}</span>
+          <span v-if="sortNote">{{ sortNote }}</span>
         </p>
         <p class="sr-only" aria-live="polite">{{ announcement }}</p>
       </div>
@@ -55,9 +56,12 @@
       <p>Loading media...</p>
     </div>
 
-    <div v-else-if="computedItems.length === 0" class="state-message">
-      <p>No media found matching the filters or search query.</p>
-    </div>
+    <template v-else-if="computedItems.length === 0">
+      <AlsoFoundIn v-if="crossTabGroups.length" :groups="crossTabGroups" :heading="`No matches in ${title}, but found in`" />
+      <div v-else class="state-message">
+        <p>No media found matching the filters or search query.</p>
+      </div>
+    </template>
 
     <template v-else>
       <div class="media-grid">
@@ -77,6 +81,7 @@
       <div ref="sentinel" class="scroll-sentinel">
         <div v-if="hasMore" class="spinner"></div>
       </div>
+      <AlsoFoundIn v-if="crossTabGroups.length && !hasMore" :groups="crossTabGroups" heading="Also found in" />
     </template>
 
     <BaseModal v-if="filtersOpen" title="Filters and sort" sheet @close="filtersOpen = false">
@@ -139,6 +144,8 @@ import { apiUrl } from '../config';
 import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue';
 import { RefreshCw, AlertCircle, Plus, SlidersHorizontal } from 'lucide-vue-next';
 import CatalogFilters from '../components/catalog/CatalogFilters.vue';
+import AlsoFoundIn from '../components/catalog/AlsoFoundIn.vue';
+import { useCrossTabMatches } from '../composables/useCrossTabMatches';
 import { useIsPhone } from '../composables/useIsPhone';
 import MediaCard from '../components/MediaCard.vue';
 import BaseModal from '../components/BaseModal.vue';
@@ -150,7 +157,7 @@ import { useSystemStatus } from '../composables/useSystemStatus';
 import { useConfirm } from '../composables/useConfirm';
 import { useCatalogCoverage } from '../composables/useCatalogCoverage';
 import type { BackupState, UploadState } from '../components/MediaCard.vue';
-import { collectionsOf, hasFiles, latestCopy, totalSize } from '../utils/catalog';
+import { collectionsOf, hasFiles, latestCopy, seriesBackupState, totalSize } from '../utils/catalog';
 
 const notify = useNotifications();
 const ask = useConfirm();
@@ -171,6 +178,14 @@ const props = defineProps<{
 const emit = defineEmits(['refresh']);
 
 const isPhone = useIsPhone();
+
+const { groups: crossTabGroups } = useCrossTabMatches({
+  type: () => props.type,
+  query: () => props.searchQuery,
+  jellyfinItems: () => props.jellyfinItems,
+  telegramMovies: () => props.telegramMovies,
+  telegramSeries: () => props.telegramSeries,
+});
 const filtersOpen = ref(false);
 
 const saved = getViewState(props.type);
@@ -307,6 +322,7 @@ const allItems = computed(() => {
         collections: match?.collections,
         isOnTelegram: backed,
         isInJellyfin: true,
+        totalSize: match ? totalSize(match.collections || []) : 0,
         backup: (backed ? 'backed_up' : 'none') as BackupState,
         upload,
         telegramPath: backed ? telegramPathOf('movie', match.id) : undefined,
@@ -315,19 +331,12 @@ const allItems = computed(() => {
 
     const match = item.tmdbId != null ? telegramSeriesByTmdb.get(item.tmdbId) : undefined;
     const coverage = seriesCoverage.value?.get(item.id);
-    let backup: BackupState;
-    const matchHasFiles = !!match && hasFiles(collectionsOf(match));
-    if (coverage && coverage.episodes_total > 0) {
-      backup = coverage.episodes_backed === coverage.episodes_total
-        ? 'backed_up'
-        : coverage.episodes_backed > 0 ? 'partial' : 'none';
-    } else {
-      backup = matchHasFiles ? 'backed_up' : 'none';
-    }
+    const backup: BackupState = seriesBackupState(coverage, match);
     return {
       ...item,
       rawId: match?.id,
       seasons: match?.seasons,
+      totalSize: match ? totalSize(collectionsOf(match)) : 0,
       isOnTelegram: backup !== 'none',
       isInJellyfin: true,
       backup,
@@ -352,6 +361,12 @@ const totalsText = computed(() => {
   return props.type === 'series'
     ? `${items.length} in Jellyfin, ${backed} backed up, ${partial} partial, ${none} not backed up`
     : `${items.length} in Jellyfin, ${backed} backed up, ${none} not backed up`;
+});
+
+const sortNote = computed(() => {
+  if (sortBy.value === 'popular' && props.type === 'telegram') return 'Titles not in Jellyfin are listed last';
+  if (sortBy.value === 'size' && props.type !== 'telegram') return 'Sorted by size on Telegram, titles without a copy last';
+  return '';
 });
 
 const activeFilterCount = computed(() => {
@@ -396,10 +411,14 @@ const computedItems = computed(() => {
   }
 
   // 3. Sorting
+  const timeOf = (value: string | null | undefined) => (value ? new Date(value).getTime() : NaN);
   if (sortBy.value === 'latest_added') {
+    const dateOf = props.type === 'telegram'
+      ? (item: any) => timeOf(item.latestCopy ?? item.dateCreated)
+      : (item: any) => timeOf(item.dateCreated);
     list.sort((a, b) => {
-      const timeA = a.dateCreated ? new Date(a.dateCreated).getTime() : NaN;
-      const timeB = b.dateCreated ? new Date(b.dateCreated).getTime() : NaN;
+      const timeA = dateOf(a);
+      const timeB = dateOf(b);
       const validA = !Number.isNaN(timeA);
       const validB = !Number.isNaN(timeB);
       if (validA && validB) return timeB - timeA;
@@ -408,9 +427,12 @@ const computedItems = computed(() => {
       return (b.year || 0) - (a.year || 0);
     });
   } else if (sortBy.value === 'popular') {
-    list.sort((a, b) => (b.rating || 0) - (a.rating || 0));
+    list.sort((a, b) =>
+      Number(b.isInJellyfin) - Number(a.isInJellyfin) || (b.rating || 0) - (a.rating || 0));
   } else if (sortBy.value === 'alphabetical') {
     list.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+  } else if (sortBy.value === 'size') {
+    list.sort((a, b) => (b.totalSize || 0) - (a.totalSize || 0) || (a.title || '').localeCompare(b.title || ''));
   }
 
   return list;
@@ -651,6 +673,7 @@ const selectTMDBResult = async (result: TmdbSearchResult) => {
 
 .content-heading {
   flex: 1 1 380px;
+  min-width: min(380px, 100%);
 }
 
 .filters {
