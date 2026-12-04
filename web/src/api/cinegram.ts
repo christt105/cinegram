@@ -402,17 +402,6 @@ export async function retryTransfer(direction: TransferDirection, id: number): P
   if (!res.ok) throw new Error(`Retry failed (${res.status})`);
 }
 
-export interface EnqueueResult {
-  status: 'ok' | 'ignored';
-  message?: string;
-}
-
-export async function enqueueSeasonDownload(seriesId: number | string, seasonNumber: number): Promise<EnqueueResult> {
-  const res = await fetch(`${apiUrl}/downloads/enqueue/series/${seriesId}/season/${seasonNumber}`, { method: 'POST' });
-  if (!res.ok) throw new Error(`Enqueue failed (${res.status})`);
-  return res.json();
-}
-
 /** Where the catalogue's files were forwarded from, with their count and total size. */
 export interface ForwardSource {
   type: 'channel' | 'user' | 'unknown' | string;
