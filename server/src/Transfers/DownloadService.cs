@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using TL;
 using Cinegram.Infrastructure;
 using Cinegram.Library;
@@ -15,9 +14,9 @@ public class DownloadService
     private readonly TaskQueue _queue;
     private readonly UserClientService? _userClient;
     private readonly DataPaths _paths;
-    private readonly LibraryPaths _library;
     private readonly TelegramOptions _telegram;
     private readonly TransferCancellation _cancellation;
+    private readonly DownloadFinisher _finisher;
 
     /// <summary>How long to wait before reading the queue again after the database failed.</summary>
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
@@ -28,7 +27,7 @@ public class DownloadService
     {
         _cancellation = cancellation;
         _paths = paths;
-        _library = library;
+        _finisher = new DownloadFinisher(library);
         _telegram = telegram;
         _bot = bot;
         _catalog = catalog;
@@ -85,7 +84,7 @@ public class DownloadService
             var announcedNames = task.Files.Select(f => f.Filename).ToList();
             if (!ArchiveDetector.CanProduceVideo(announcedNames))
                 throw new Exception(
-                    $"Nothing to extract from {DescribeFiles(announcedNames)}: expected a video file " +
+                    $"Nothing to extract from {DownloadFinisher.DescribeFiles(announcedNames)}: expected a video file " +
                     "or a supported archive (rar, zip, 7z, or their split volumes).");
 
             Directory.CreateDirectory(tempDir);
@@ -210,105 +209,15 @@ public class DownloadService
                 Log.Info($"[Downloader] Finished {file.Filename} — {fileMb:F1} MB in {fileSec:F1}s ({fileMbps:F1} MB/s) via {route.Identity}");
             }
 
-            // 3. Check and extract if it's an archive
-            var allFiles = Directory.GetFiles(tempDir, "*.*");
-            var archivePath = ArchiveDetector.FindEntry(allFiles);
-
-            if (archivePath != null)
-            {
-                Log.Info($"[Downloader] Archive found: {archivePath}. Extracting...");
-                var extractDir = Path.Combine(tempDir, "extracted");
-                Directory.CreateDirectory(extractDir);
-                await SevenZip.ExtractAsync(archivePath, extractDir, ct);
-                Log.Info("[Downloader] Extraction complete.");
-            }
-
-            // 4. Find the main video file
-            var videoFiles = Directory.GetFiles(tempDir, "*.*", SearchOption.AllDirectories)
-                .Where(MediaLibrary.IsVideo)
-                .ToList();
-
-            if (videoFiles.Count == 0)
-                throw new Exception(archivePath != null
-                    ? $"{Path.GetFileName(archivePath)} extracted without any video file inside."
-                    : $"No video file in {DescribeFiles(allFiles.Select(Path.GetFileName)!)}.");
-
-            // Pick the largest video file as the main media file
-            var mainVideo = videoFiles.OrderByDescending(f => new FileInfo(f).Length).First();
-            var extension = Path.GetExtension(mainVideo);
-
-            // 5. Construct the same paths mnamer would have used
-            var moviesDir = _library.MoviesDir;
-            var showsDir = _library.ShowsDir;
-            string fullPath;
-
-            var versionTag = MediaNaming.BuildVersionTag(task.Quality, task.NameSuffix);
-
-            if (task.MediaType == "movie")
-            {
-                var dirName = MnamerNaming.MovieDirectory(task.Title, task.Year, task.TmdbId);
-                var fileName = MnamerNaming.MovieFile(task.Title, task.Year, versionTag, extension);
-                fullPath = Path.Combine(moviesDir, dirName, fileName);
-            }
-            else
-            {
-                var seasonNumber = task.SeasonNumber ?? 1;
-                var dirName = MnamerNaming.ShowDirectory(task.Title, task.TvdbId, task.TmdbId);
-                var seasonDir = MnamerNaming.SeasonDirectory(seasonNumber);
-                var fileName = MnamerNaming.EpisodeFile(
-                    task.Title, seasonNumber, task.EpisodeNumber ?? 0, versionTag, extension);
-                fullPath = Path.Combine(showsDir, dirName, seasonDir, fileName);
-            }
-
-            // Past this point the file goes into the library, so a cancel no longer stops the task.
-            ct.ThrowIfCancellationRequested();
-            var finalDir = Path.GetDirectoryName(fullPath)!;
-            Directory.CreateDirectory(finalDir);
-
+            // 3. Extract, place every video in the library and record where it went
             var collection = await _catalog.GetCollectionAsync(task.CollectionId);
-            var resolvedPath = MediaNaming.ResolveFreePath(fullPath, collection?.LocalPath);
-            if (resolvedPath != fullPath)
-                Log.Info($"[Downloader] {fullPath} is taken by another collection, using {resolvedPath} instead.");
-            fullPath = resolvedPath;
+            var finished = await _finisher.FinishAsync(task, tempDir, collection?.LocalPath, ct);
 
-            Log.Info($"[Downloader] Moving video to final path: {fullPath}");
-            System.IO.File.Move(mainVideo, fullPath, overwrite: true);
+            // 4. Read technical metadata from the file we just landed
+            await StoreTechnicalMetadata(task.CollectionId, finished.Placed[0].Destination);
 
-            // Fix permissions so Jellyfin (or other host users) can modify/delete the files
-            try
-            {
-                var chmodDirInfo = new ProcessStartInfo("chmod", $"777 \"{finalDir}\"") { UseShellExecute = false, CreateNoWindow = true };
-                Process.Start(chmodDirInfo)?.WaitForExit();
-                
-                var chmodFileInfo = new ProcessStartInfo("chmod", $"666 \"{fullPath}\"") { UseShellExecute = false, CreateNoWindow = true };
-                Process.Start(chmodFileInfo)?.WaitForExit();
-
-                var parentDir = Path.GetDirectoryName(finalDir);
-                if (parentDir != null && parentDir != showsDir && parentDir != moviesDir)
-                {
-                    var chmodParentInfo = new ProcessStartInfo("chmod", $"777 \"{parentDir}\"") { UseShellExecute = false, CreateNoWindow = true };
-                    Process.Start(chmodParentInfo)?.WaitForExit();
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Error($"[Downloader] Failed to set permissions for {fullPath}", ex);
-            }
-
-            if (task.MediaType == "tv" && task.LocalMetadata)
-            {
-                var seasonNumber = task.SeasonNumber ?? 1;
-                var seriesRootDir = Path.GetDirectoryName(finalDir)!;
-                NfoWriter.WriteTvShowNfo(seriesRootDir, task.Title, task.Overview);
-                NfoWriter.WriteSeasonNfo(finalDir, seasonNumber);
-                NfoWriter.WriteEpisodeNfo(fullPath, seasonNumber, task.EpisodeNumber ?? 0, task.EpisodeTitle);
-            }
-
-            // 6. Read technical metadata from the file we just landed
-            await StoreTechnicalMetadata(task.CollectionId, fullPath);
-
-            // 7. Update Status
-            await _tasks.CompleteDownloadAsync(task.TaskId, task.CollectionId, fullPath);
+            // 5. Update Status
+            await _tasks.CompleteDownloadAsync(task.TaskId, task.CollectionId, finished.LocalPath);
             taskStopwatch.Stop();
             var totalMb = totalSize / 1_000_000.0;
             var totalSec = taskStopwatch.Elapsed.TotalSeconds;
@@ -326,7 +235,7 @@ public class DownloadService
         }
         finally
         {
-            // 8. Cleanup temp folder
+            // 6. Cleanup temp folder
             try
             {
                 if (Directory.Exists(tempDir))
@@ -374,18 +283,5 @@ public class DownloadService
         {
             Log.Error($"[Downloader] Failed to store technical metadata for collection {collectionId}", ex);
         }
-    }
-
-    /// <summary>
-    /// Names a handful of files for an error message the owner reads in Telegram, so a
-    /// rejected download says which files it choked on without pasting a whole season.
-    /// </summary>
-    private static string DescribeFiles(IEnumerable<string> filenames)
-    {
-        var names = filenames.ToList();
-        if (names.Count == 0) return "an empty download";
-
-        var listed = string.Join(", ", names.Take(3));
-        return names.Count > 3 ? $"{listed} (+{names.Count - 3} more)" : listed;
     }
 }
