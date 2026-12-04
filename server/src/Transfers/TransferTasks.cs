@@ -223,7 +223,7 @@ public class TransferTasks(IDbContextFactory<CinegramDb> dbFactory, TransferCanc
     /// Records where a download landed on its collection even if the task was cancelled after the
     /// file reached the library, so Cinegram never loses track of a file it put there.
     /// </summary>
-    public async Task CompleteDownloadAsync(int taskId, int collectionId, string localPath, CancellationToken ct = default)
+    public async Task CompleteDownloadAsync(int taskId, int collectionId, string? localPath, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         if (await db.DownloadTasks.FindAsync([taskId], ct) is { } task)
