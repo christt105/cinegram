@@ -8,11 +8,15 @@ namespace Cinegram.Library;
 /// Measures, per Jellyfin series, which of its episodes have a copy in the catalogue. Only episodes
 /// with a video file count. An episode is backed when the catalogue series with the same TMDB id has
 /// a collection with files for that season and episode, or a season pack with files for its season.
-/// Specials (season 0) follow the same rules. Pure, so it is tested without Jellyfin or a database.
+/// Specials (season 0) are left out: they often mix OVAs with unrelated shows. Pure, so it is tested
+/// without Jellyfin or a database.
 /// </summary>
 public static class SeriesCoverageRules
 {
     public const int MissingLimit = 50;
+
+    /// <summary>The season number Jellyfin gives to specials.</summary>
+    public const int SpecialsSeason = 0;
 
     public static List<SeriesCoverage> Compute(
         IEnumerable<JellyfinItem> jellyfinSeries, IEnumerable<JellyfinEpisode> episodes, IEnumerable<Series> catalogue)
@@ -23,7 +27,7 @@ public static class SeriesCoverageRules
             .ToDictionary(g => g.Key, g => g.OrderBy(s => s.Id).ToList());
 
         var episodesBySeries = episodes
-            .Where(e => !e.IsVirtual)
+            .Where(e => !e.IsVirtual && e.SeasonNumber != SpecialsSeason)
             .GroupBy(e => e.SeriesId)
             .ToDictionary(g => g.Key, g => g.ToList());
 
