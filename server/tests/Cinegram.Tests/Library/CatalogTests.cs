@@ -73,10 +73,12 @@ public class CatalogTests : IAsyncLifetime
     private Task<Catalog.UploadOutcome> Upload(
         string filename, string mimeType = "video/x-matroska", int? messageId = null, long? documentId = null,
         int? userMessageId = null, int? tmdbId = null, string? fwdFromType = null, string? fwdFromId = null,
-        string? fwdFromName = null, bool fwdFromHidden = false, string? probe = null) =>
+        string? fwdFromName = null, bool fwdFromHidden = false, string? probe = null, string? mediaType = null,
+        int? collectionId = null, bool joinByName = true) =>
         _catalog.AddFileAsync(new Catalog.FileUpload(
             messageId ?? _nextMessageId++, filename, 1048576, mimeType, new DateTime(2026, 10, 13, 8, 0, 0, DateTimeKind.Utc),
-            userMessageId, tmdbId, probe, "bot", documentId, fwdFromType, fwdFromId, fwdFromName, fwdFromHidden));
+            userMessageId, tmdbId, probe, "bot", documentId, fwdFromType, fwdFromId, fwdFromName, fwdFromHidden,
+            mediaType, collectionId, joinByName));
 
     private async Task<T> Add<T>(T entity) where T : class
     {
@@ -298,7 +300,7 @@ public class CatalogTests : IAsyncLifetime
         _tmdb.Add(Show(67075, "Mob Psycho 100"));
         var collection = await Add(new Collection { Name = "Mob Psycho 100 II - OVA" });
 
-        Assert.True(await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier.Request(67075, "tv", 0, 1)));
+Assert.True(await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier.Request(67075, "tv", 0, 1)));
 
         var row = await Row(collection.Id);
         Assert.Equal((null, 1, 0), (row.SeasonId, row.Episode!.EpisodeNumber, row.Episode.Season!.SeasonNumber));
@@ -396,7 +398,7 @@ public class CatalogTests : IAsyncLifetime
         var series = await Add(new Series { TmdbId = 1396, ManualTitle = "Breaking Bad" });
         var collection = await Add(new Collection { Name = "Breaking Bad S02E03" });
 
-        Assert.True(await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier.Request()));
+Assert.True(await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier.Request()));
 
         Assert.Equal(series.Id, (await Row(collection.Id)).Episode!.Season!.SeriesId);
         Assert.Empty(_tmdb.Searches);
@@ -1046,6 +1048,60 @@ public class CatalogTests : IAsyncLifetime
         await partial.UndoAsync(_ => { called = true; return Task.CompletedTask; }, _catalog);
 
         Assert.False(called);
+    }
+
+    // Collection names and joining
+
+    [Theory]
+    [InlineData("Toy.Story.4.2019.1080p.mkv", "video/x-matroska", "Toy.Story.4.2019.1080p")]
+    [InlineData("Kill Bill Vol. 1 (2003).zip.001", "application/zip", "Kill Bill Vol. 1 (2003)")]
+    [InlineData("La_colina_de_las_amapolas_2011_LasCositas_zip.001", null, "La_colina_de_las_amapolas_2011_LasCositas")]
+    [InlineData("Arco (2025).7z.002", "application/x-7z-compressed", "Arco (2025)")]
+    [InlineData("The.Batman.2022.part01.rar", "application/vnd.rar", "The.Batman.2022")]
+    [InlineData("The.Batman.2022.r00", null, "The.Batman.2022")]
+    [InlineData("Spider-Man No Way Home Ext. (1080p).001", null, "Spider-Man No Way Home Ext. (1080p)")]
+    [InlineData("Historias Corrientes La Película (1080p).zip", "application/zip", "Historias Corrientes La Película (1080p)")]
+    [InlineData("The Office - S07E09 - WUPHF.com.mkv", "video/x-matroska", "The Office - S07E09 - WUPHF.com")]
+    [InlineData("Movie.m4v", "video/mp4", "Movie")]
+    [InlineData("notes.txt", "text/plain", "notes.txt")]
+    public void A_collection_is_named_after_the_whole_base_name(string filename, string? mimeType, string expected) =>
+        Assert.Equal(expected, CollectionNames.BaseName(filename, mimeType));
+
+    [Fact]
+    public async Task The_uploader_puts_later_volumes_in_the_collection_it_names()
+    {
+        var earlier = await Upload("Postres.zip.001", "application/zip");
+
+        var first = await Upload("Postres.zip.001", "application/zip", joinByName: false);
+        var second = await Upload("Postres.zip.002", "application/zip", collectionId: first.CollectionId, joinByName: false);
+
+        Assert.NotEqual(earlier.CollectionId, first.CollectionId);
+        Assert.Equal(first.CollectionId, second.CollectionId);
+        Assert.Single((await Row(earlier.CollectionId)).Files);
+    }
+
+    [Fact]
+    public async Task A_volume_already_in_a_collection_starts_another_set()
+    {
+        var first = await Upload("Avatar (4K HDR).zip.001", "application/zip");
+        await Upload("Avatar (4K HDR).zip.002", "application/zip");
+
+        var again = await Upload("Avatar (4K HDR).zip.001", "application/zip");
+        var againB = await Upload("Avatar (4K HDR).zip.002", "application/zip");
+
+        Assert.NotEqual(first.CollectionId, again.CollectionId);
+        Assert.Equal(again.CollectionId, againB.CollectionId);
+        Assert.Equal(2, (await Row(first.CollectionId)).Files.Count);
+    }
+
+    [Fact]
+    public async Task Volumes_never_join_a_video_collection()
+    {
+        var video = await Upload("Postres.mkv");
+
+        var part = await Upload("Postres.zip.001", "application/zip");
+
+        Assert.NotEqual(video.CollectionId, part.CollectionId);
     }
 
     private sealed class FakeTmdb : ITmdbApi

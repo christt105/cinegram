@@ -62,7 +62,8 @@ public class FileHandler
             FwdFromType: forward.FromType,
             FwdFromId: forward.FromId,
             FwdFromName: forward.FromName,
-            FwdFromHidden: forward.Hidden);
+            FwdFromHidden: forward.Hidden,
+            JoinByName: true);
 
         var message = @$"📥 New file received:
 Id: {uploadFile.MessageId}

@@ -11,6 +11,13 @@ namespace Cinegram.Library;
 /// </summary>
 public class Catalog(IDbContextFactory<CinegramDb> dbFactory, CatalogIdentifier identifier)
 {
+    /// <summary>
+    /// A file sent to Telegram. <see cref="MediaType"/> ("movie" or "tv") is the kind of
+    /// <see cref="TmdbId"/>. <see cref="CollectionId"/> puts the file in that collection, as the
+    /// uploader does with the later volumes of a split file. Otherwise an archive volume joins the
+    /// latest collection with exactly its base name only when <see cref="JoinByName"/> is set, as
+    /// for files forwarded to the bot; everything else starts a collection of its own.
+    /// </summary>
     public sealed record FileUpload(
         int MessageId,
         string Filename,
@@ -25,7 +32,10 @@ public class Catalog(IDbContextFactory<CinegramDb> dbFactory, CatalogIdentifier 
         string? FwdFromType = null,
         string? FwdFromId = null,
         string? FwdFromName = null,
-        bool FwdFromHidden = false);
+        bool FwdFromHidden = false,
+        string? MediaType = null,
+        int? CollectionId = null,
+        bool JoinByName = false);
 
     /// <summary><see cref="Duplicate"/> is true when the upload is a forward of a blob already
     /// stored under another message; nothing is added then.</summary>
@@ -138,9 +148,9 @@ public class Catalog(IDbContextFactory<CinegramDb> dbFactory, CatalogIdentifier 
 
     /// <summary>
     /// Stores a file sent to Telegram. A message already stored only gets its missing user id and
-    /// forward origin filled in. A video gets a collection of its own; other files (archive parts)
-    /// join the collection named like them. A new or still unidentified collection is identified
-    /// against TMDB, by <see cref="FileUpload.TmdbId"/> when given.
+    /// forward origin filled in. See <see cref="FileUpload"/> for which collection the file goes
+    /// to. A new or still unidentified collection is identified against TMDB, by
+    /// <see cref="FileUpload.TmdbId"/> when given.
     /// </summary>
     public async Task<UploadOutcome> AddFileAsync(FileUpload upload, CancellationToken ct = default)
     {
@@ -198,7 +208,7 @@ public class Catalog(IDbContextFactory<CinegramDb> dbFactory, CatalogIdentifier 
 
         if (collection.MovieId is null && collection.SeasonId is null && collection.EpisodeId is null)
         {
-            await identifier.IdentifyAsync(collection.Id, new CatalogIdentifier.Request(upload.TmdbId), ct);
+            await identifier.IdentifyAsync(collection.Id, new CatalogIdentifier.Request(upload.TmdbId, upload.MediaType), ct);
             collection = (await GetCollectionAsync(collection.Id, ct))!;
         }
 
@@ -577,31 +587,32 @@ public class Catalog(IDbContextFactory<CinegramDb> dbFactory, CatalogIdentifier 
         }
     }
 
-    /// <summary>Archive parts join the collection named like them; a video always starts its own.</summary>
     private static async Task<Collection> CollectionForAsync(CinegramDb db, FileUpload upload, CancellationToken ct)
     {
-        var name = upload.Filename.Split('.')[0];
+        var name = CollectionNames.BaseName(upload.Filename, upload.MimeType);
         var probe = upload.TechnicalMetadata;
 
-        if (upload.MimeType?.StartsWith("video/") != true)
-        {
-            var existing = await db.Collections.OrderBy(c => c.Id).FirstOrDefaultAsync(c => c.Name == name, ct);
-            if (existing is not null)
-            {
-                if (!string.IsNullOrEmpty(probe) && string.IsNullOrEmpty(existing.TechnicalMetadata))
-                    existing.TechnicalMetadata = probe;
+        var existing = upload.CollectionId is { } collectionId
+            ? await db.Collections.FirstOrDefaultAsync(c => c.Id == collectionId, ct)
+            : upload.JoinByName && CollectionNames.IsArchivePart(upload.Filename)
+                ? await JoinableCollectionAsync(db, name, upload.Filename, ct)
+                : null;
 
-                if (!string.IsNullOrEmpty(existing.TechnicalMetadata))
-                {
-                    existing.Quality = CollectionMetadata.QualityFromProbe(existing.TechnicalMetadata) ?? existing.Quality;
-                    existing.Codec = CollectionMetadata.CodecFromProbe(existing.TechnicalMetadata) ?? existing.Codec;
-                }
-                else if (string.IsNullOrEmpty(existing.Quality))
-                {
-                    existing.Quality = CollectionMetadata.QualityFromFilename(upload.Filename) ?? existing.Quality;
-                }
-                return existing;
+        if (existing is not null)
+        {
+            if (!string.IsNullOrEmpty(probe) && string.IsNullOrEmpty(existing.TechnicalMetadata))
+                existing.TechnicalMetadata = probe;
+
+            if (!string.IsNullOrEmpty(existing.TechnicalMetadata))
+            {
+                existing.Quality = CollectionMetadata.QualityFromProbe(existing.TechnicalMetadata) ?? existing.Quality;
+                existing.Codec = CollectionMetadata.CodecFromProbe(existing.TechnicalMetadata) ?? existing.Codec;
             }
+            else if (string.IsNullOrEmpty(existing.Quality))
+            {
+                existing.Quality = CollectionMetadata.QualityFromFilename(upload.Filename) ?? existing.Quality;
+            }
+            return existing;
         }
 
         var collection = new Collection
@@ -615,6 +626,16 @@ public class Catalog(IDbContextFactory<CinegramDb> dbFactory, CatalogIdentifier 
         db.Collections.Add(collection);
         return collection;
     }
+
+    /// <summary>The latest collection named exactly <paramref name="name"/> that holds no video
+    /// and no file called <paramref name="filename"/> yet, which would mean another set.</summary>
+    private static Task<Collection?> JoinableCollectionAsync(CinegramDb db, string name, string filename, CancellationToken ct) =>
+        db.Collections
+            .Where(c => c.Name == name
+                        && !c.Files.Any(f => f.Filename == filename)
+                        && !c.Files.Any(f => f.MimeType != null && f.MimeType.StartsWith("video/")))
+            .OrderByDescending(c => c.Id)
+            .FirstOrDefaultAsync(ct);
 
     private static UploadOutcome Outcome(TelegramFile file, Collection collection, bool duplicate) => new(
         file.Id, file.MessageId, file.Filename, collection.Id, collection.MovieId, collection.SeasonId, collection.EpisodeId,

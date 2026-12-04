@@ -271,6 +271,7 @@ public class UploadService
 
                     Log.Info($"[Uploader] Split complete. Created {parts.Count} parts.");
 
+                    int? partsCollectionId = null;
                     for (int partIndex = 0; partIndex < parts.Count; partIndex++)
                     {
                         var partPath = parts[partIndex];
@@ -289,7 +290,9 @@ public class UploadService
                             stored.MessageId, partInfo.Name, partInfo.Length, "application/zip", DateTime.UtcNow,
                             UserMessageId: stored.UserMessageId,
                             TmdbId: task.TmdbId,
-                            TechnicalMetadata: partIndex == 0 ? technicalMetadata : null));
+                            TechnicalMetadata: partIndex == 0 ? technicalMetadata : null,
+                            CollectionId: partsCollectionId));
+                        partsCollectionId ??= added.CollectionId;
                         partial.Registered(added.FileId);
                     }
                 }
