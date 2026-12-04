@@ -8,7 +8,8 @@ public readonly record struct PathMapping(string Prefix, string Target);
 /// Rewrites a path as reported by Jellyfin into the equivalent path inside this container.
 /// Jellyfin reports paths as its own process sees them, which only match the host paths under
 /// MEDIA_ROOT when it runs outside Docker or shares the same mount points; JELLYFIN_PATH_MAP
-/// covers every other deployment and is consulted first.
+/// covers every other deployment and is consulted first. A mapping matches whole folders only,
+/// and the longest matching prefix wins.
 /// </summary>
 public static class PathTranslator
 {
@@ -25,19 +26,32 @@ public static class PathTranslator
     /// </summary>
     public static bool TryTranslate(string reportedPath, IEnumerable<PathMapping> mappings, out string localPath)
     {
-        foreach (var (prefix, target) in mappings)
+        var best = default(PathMapping);
+        var found = false;
+
+        foreach (var mapping in mappings)
         {
-            if (!reportedPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            if (!Matches(reportedPath, mapping.Prefix) || (found && mapping.Prefix.Length <= best.Prefix.Length))
                 continue;
 
-            var relative = reportedPath[prefix.Length..].TrimStart('/');
-            localPath = relative.Length == 0 ? target : $"{target}/{relative}";
+            best = mapping;
+            found = true;
+        }
+
+        if (found)
+        {
+            var relative = reportedPath[best.Prefix.Length..].TrimStart('/');
+            localPath = relative.Length == 0 ? best.Target : $"{best.Target}/{relative}";
             return true;
         }
 
         localPath = reportedPath;
         return false;
     }
+
+    private static bool Matches(string reportedPath, string prefix) =>
+        reportedPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+        && (reportedPath.Length == prefix.Length || reportedPath[prefix.Length] == '/');
 
     /// <summary>
     /// Parses the "jellyfin_path:container_path,..." form of JELLYFIN_PATH_MAP.
