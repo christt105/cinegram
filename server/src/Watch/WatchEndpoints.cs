@@ -18,7 +18,8 @@ public static class WatchEndpoints
     public record ResolveRequest(
         [property: JsonPropertyName("tmdb_id")] int? TmdbId,
         [property: JsonPropertyName("season")] int? Season,
-        [property: JsonPropertyName("episode")] int? Episode);
+        [property: JsonPropertyName("episode")] int? Episode,
+        [property: JsonPropertyName("media_type")] string? MediaType = null);
 
     public static void Map(IEndpointRouteBuilder app)
     {
@@ -65,8 +66,11 @@ public static class WatchEndpoints
         WatchNotificationService? notifications, IHostApplicationLifetime lifetime)
     {
         if (request?.TmdbId is not { } tmdbId) return Error(422, "tmdb_id is required");
+        if (request.MediaType is not null && Tmdb.TmdbMediaType.Normalize(request.MediaType) is null)
+            return Error(422, "media_type must be movie or tv");
 
-        var outcome = await watchedFiles.ResolveAsync(id, tmdbId, request.Season, request.Episode, status);
+        var outcome = await watchedFiles.ResolveAsync(
+            id, tmdbId, request.Season, request.Episode, status, mediaType: request.MediaType);
         switch (outcome.Error)
         {
             case WatchedFiles.ResolveError.NotFound:

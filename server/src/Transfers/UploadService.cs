@@ -7,6 +7,7 @@ using Cinegram.Data;
 using Cinegram.Infrastructure;
 using Cinegram.Jellyfin;
 using Cinegram.Library;
+using Cinegram.Tmdb;
 using Cinegram.MediaFiles;
 using Cinegram.TelegramBot;
 
@@ -271,6 +272,7 @@ public class UploadService
 
                     Log.Info($"[Uploader] Split complete. Created {parts.Count} parts.");
 
+                    int? partsCollectionId = null;
                     for (int partIndex = 0; partIndex < parts.Count; partIndex++)
                     {
                         var partPath = parts[partIndex];
@@ -289,7 +291,10 @@ public class UploadService
                             stored.MessageId, partInfo.Name, partInfo.Length, "application/zip", DateTime.UtcNow,
                             UserMessageId: stored.UserMessageId,
                             TmdbId: task.TmdbId,
-                            TechnicalMetadata: partIndex == 0 ? technicalMetadata : null));
+                            TechnicalMetadata: partIndex == 0 ? technicalMetadata : null,
+                            MediaType: TmdbMediaType.Normalize(task.MediaType),
+                            CollectionId: partsCollectionId));
+                        partsCollectionId ??= added.CollectionId;
                         partial.Registered(added.FileId);
                     }
                 }
@@ -310,7 +315,8 @@ public class UploadService
                         stored.MessageId, fileInfo.Name, fileInfo.Length, mime, DateTime.UtcNow,
                         UserMessageId: stored.UserMessageId,
                         TmdbId: task.TmdbId,
-                        TechnicalMetadata: technicalMetadata));
+                        TechnicalMetadata: technicalMetadata,
+                        MediaType: TmdbMediaType.Normalize(task.MediaType)));
                     partial.Registered(added.FileId);
                 }
 

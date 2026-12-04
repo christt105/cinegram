@@ -38,7 +38,8 @@ public sealed record TmdbTitle(
 /// <summary>The TMDB endpoints identification needs.</summary>
 public interface ITmdbApi
 {
-    /// <summary>Null when the id doesn't exist or the lookup fails.</summary>
+    /// <summary>Null when the id doesn't exist.</summary>
+    /// <exception cref="TmdbUnavailableException">TMDB can't be reached or answers with an error.</exception>
     Task<TmdbTitle?> GetAsync(string mediaType, int id, CancellationToken ct = default);
 
     /// <summary><paramref name="kind"/> is movie, tv or multi; <paramref name="year"/> is ignored
@@ -70,13 +71,14 @@ public interface ITmdbLookup
     Task<TmdbTitle?> IdentifyByFilenameAsync(string filename, CancellationToken ct = default);
 
     /// <summary>Tries <paramref name="mediaTypeHint"/> first, since movies and series don't share
-    /// an id space, then the other kind.</summary>
+    /// an id space, then the other kind when the first doesn't exist. A failed lookup throws
+    /// instead of moving on to the other kind.</summary>
     Task<TmdbTitle?> IdentifyByTmdbIdAsync(int tmdbId, string? mediaTypeHint, CancellationToken ct = default);
 
     Task<int?> GetTvdbIdAsync(int tvId, CancellationToken ct = default);
 
     /// <summary>Exactly <paramref name="mediaType"/>, without trying the other kind. Null when the
-    /// id doesn't exist or the lookup fails.</summary>
+    /// id doesn't exist; throws <see cref="TmdbUnavailableException"/> when the lookup fails.</summary>
     Task<TmdbTitle?> GetAsync(string mediaType, int tmdbId, CancellationToken ct = default);
 
     /// <summary>By title, or by id when <paramref name="query"/> is a number. <paramref name="kind"/>
@@ -152,38 +154,38 @@ public class TmdbIdentifier(ITmdbApi api) : ITmdbLookup
     }
 }
 
+/// <summary>The TMDB v3 API. A 429 or 503 is retried once, after the delay TMDB asks for (capped)
+/// or <c>retryDelay</c>.</summary>
 public class TmdbApi : ITmdbApi, IDisposable
 {
+    private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(10);
+
     private readonly HttpClient _http;
     private readonly string _apiKey;
     private readonly string _language;
+    private readonly TimeSpan _retryDelay;
     private readonly ConcurrentDictionary<(string, int), TmdbTitle> _details = new();
 
-    public TmdbApi(string apiKey, string language, HttpMessageHandler? handler = null)
+    public TmdbApi(string apiKey, string language, HttpMessageHandler? handler = null, TimeSpan? retryDelay = null)
     {
         _http = handler is null ? new HttpClient() : new HttpClient(handler);
         _http.BaseAddress = new Uri("https://api.themoviedb.org/3/");
         _http.Timeout = TimeSpan.FromSeconds(15);
         _apiKey = apiKey;
         _language = language;
+        _retryDelay = retryDelay ?? TimeSpan.FromSeconds(1);
     }
 
     public async Task<TmdbTitle?> GetAsync(string mediaType, int id, CancellationToken ct = default)
     {
         if (_details.TryGetValue((mediaType, id), out var cached)) return cached;
 
-        try
-        {
-            using var doc = await GetJsonAsync($"{mediaType}/{id}", [("language", _language)], ct);
-            var title = Parse(doc.RootElement, mediaType);
-            if (title is not null) _details[(mediaType, id)] = title;
-            return title;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            Log.Error($"[TMDB] Invalid TMDB id for {mediaType}: {id}", ex);
-            return null;
-        }
+        using var doc = await GetJsonAsync($"{mediaType}/{id}", [("language", _language)], ct);
+        if (doc is null) return null;
+
+        var title = Parse(doc.RootElement, mediaType);
+        if (title is not null) _details[(mediaType, id)] = title;
+        return title;
     }
 
     public async Task<IReadOnlyList<TmdbTitle>> SearchAsync(string kind, string query, int? year, CancellationToken ct = default)
@@ -193,7 +195,7 @@ public class TmdbApi : ITmdbApi, IDisposable
         if (year is { } t && kind == "tv") parameters.Add(("first_air_date_year", t.ToString(CultureInfo.InvariantCulture)));
 
         using var doc = await GetJsonAsync($"search/{kind}", parameters, ct);
-        if (!doc.RootElement.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array)
+        if (doc is null || !doc.RootElement.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array)
             return [];
 
         return results.EnumerateArray()
@@ -207,7 +209,7 @@ public class TmdbApi : ITmdbApi, IDisposable
         try
         {
             using var doc = await GetJsonAsync($"tv/{tvId}/external_ids", [], ct);
-            return doc.RootElement.TryGetProperty("tvdb_id", out var tvdb) && tvdb.ValueKind == JsonValueKind.Number
+            return doc is not null && doc.RootElement.TryGetProperty("tvdb_id", out var tvdb) && tvdb.ValueKind == JsonValueKind.Number
                 ? tvdb.GetInt32()
                 : null;
         }
@@ -225,7 +227,7 @@ public class TmdbApi : ITmdbApi, IDisposable
         try
         {
             using var doc = await GetJsonAsync($"{mediaType}/{id}", [("append_to_response", "images")], ct);
-            return ParsePosters(doc.RootElement);
+            return doc is null ? TmdbPosters.None : ParsePosters(doc.RootElement);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -281,15 +283,65 @@ public class TmdbApi : ITmdbApi, IDisposable
             ? text
             : null;
 
-    private async Task<JsonDocument> GetJsonAsync(
+    /// <summary>Null on a 404.</summary>
+    /// <exception cref="TmdbUnavailableException">Any other failure.</exception>
+    private async Task<JsonDocument?> GetJsonAsync(
         string path, IEnumerable<(string Key, string Value)> parameters, CancellationToken ct)
     {
         var query = string.Join("&",
             parameters.Prepend(("api_key", _apiKey)).Select(p => $"{p.Item1}={WebUtility.UrlEncode(p.Item2)}"));
-        using var response = await _http.GetAsync($"{path}?{query}", ct);
-        response.EnsureSuccessStatusCode();
-        await using var stream = await response.Content.ReadAsStreamAsync(ct);
-        return await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+
+        for (var attempt = 1; ; attempt++)
+        {
+            HttpResponseMessage response;
+            try
+            {
+                response = await _http.GetAsync($"{path}?{query}", ct);
+            }
+            catch (HttpRequestException ex)
+            {
+                throw new TmdbUnavailableException($"TMDB request for {path} failed: {ex.Message}", ex, ex.StatusCode);
+            }
+            catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
+            {
+                throw new TmdbUnavailableException($"TMDB request for {path} timed out", ex);
+            }
+
+            using (response)
+            {
+                var status = response.StatusCode;
+                if (status == HttpStatusCode.NotFound) return null;
+                if (status is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable && attempt == 1)
+                {
+                    var delay = RetryDelay(response);
+                    Log.Warning($"[TMDB] {path} answered {(int)status}, retrying in {delay.TotalSeconds:0.#} s");
+                    await Task.Delay(delay, ct);
+                    continue;
+                }
+                if (!response.IsSuccessStatusCode)
+                    throw new TmdbUnavailableException($"TMDB answered {(int)status} for {path}", statusCode: status);
+
+                try
+                {
+                    await using var stream = await response.Content.ReadAsStreamAsync(ct);
+                    return await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+                }
+                catch (JsonException ex)
+                {
+                    throw new TmdbUnavailableException($"TMDB answered {path} with invalid JSON", ex, status);
+                }
+            }
+        }
+    }
+
+    private TimeSpan RetryDelay(HttpResponseMessage response)
+    {
+        var retryAfter = response.Headers.RetryAfter;
+        var asked = retryAfter?.Delta
+                    ?? (retryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : (TimeSpan?)null);
+        if (asked is not { } delay) return _retryDelay;
+        if (delay < TimeSpan.Zero) return TimeSpan.Zero;
+        return delay > MaxRetryDelay ? MaxRetryDelay : delay;
     }
 
     public void Dispose() => _http.Dispose();

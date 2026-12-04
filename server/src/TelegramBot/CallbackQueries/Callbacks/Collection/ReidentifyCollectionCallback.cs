@@ -79,7 +79,7 @@ public class ReidentifyCollectionCallback : ICallbackQuery
 
         try
         {
-            var success = await _identifier.ReidentifyAsync(_collectionId, new CatalogIdentifier.Request());
+            var success = await _identifier.ReidentifyAsync(_collectionId, new CatalogIdentifier.Request()) == CatalogIdentifier.IdentifyResult.Linked;
             var result = success
                 ? "✅ Collection successfully re-identified!"
                 : "❌ Auto-detect failed. Try manual identification with a TMDB ID.";
@@ -121,7 +121,7 @@ public class ReidentifyCollectionCallback : ICallbackQuery
                     "⏳ Re-identifying collection… Please wait…");
                 try
                 {
-                    var success = await _identifier.ReidentifyAsync(_collectionId, new CatalogIdentifier.Request(newTmdbId));
+                    var success = await _identifier.ReidentifyAsync(_collectionId, new CatalogIdentifier.Request(newTmdbId)) == CatalogIdentifier.IdentifyResult.Linked;
                     var result = success
                         ? "✅ Collection successfully re-identified!"
                         : "❌ Failed to re-identify. Make sure the TMDB ID is valid.";

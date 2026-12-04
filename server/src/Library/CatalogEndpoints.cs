@@ -98,6 +98,7 @@ public static class CatalogEndpoints
             {
                 CatalogIdentifier.CreateError.InvalidMediaType => Error(400, "Invalid media type"),
                 CatalogIdentifier.CreateError.TmdbNotFound => Error(404, "TMDB item not found"),
+                CatalogIdentifier.CreateError.TmdbUnavailable => Error(502, "TMDB lookup failed"),
                 _ => Json(new { status = "success", type = outcome.Type, id = outcome.Id }),
             };
         });
@@ -158,6 +159,7 @@ public static class CatalogEndpoints
             {
                 CatalogIdentifier.ReidentifyError.NotFound => Error(404, "Movie not found"),
                 CatalogIdentifier.ReidentifyError.TmdbNotFound => Error(404, "New TMDB ID not found on TMDB"),
+                CatalogIdentifier.ReidentifyError.TmdbUnavailable => Error(502, "TMDB lookup failed"),
                 _ => Json(new { status = "ok", message = $"Movie re-identified to {outcome.Title}" }),
             };
         });
@@ -246,6 +248,7 @@ public static class CatalogEndpoints
             {
                 CatalogIdentifier.ReidentifyError.NotFound => Error(404, "Series not found"),
                 CatalogIdentifier.ReidentifyError.TmdbNotFound => Error(404, "New TMDB ID not found on TMDB"),
+                CatalogIdentifier.ReidentifyError.TmdbUnavailable => Error(502, "TMDB lookup failed"),
                 _ => Json(new { status = "ok", message = $"Series re-identified to {outcome.Title}" }),
             };
         });
@@ -329,20 +332,31 @@ public static class CatalogEndpoints
             if (request is not { TmdbId: { } tmdbId }) return Error(422, "tmdb_id is required");
             if (await catalog.GetCollectionAsync(id, ct) is null) return Error(404, "Collection not found");
 
-            var linked = await identifier.IdentifyAsync(id, new CatalogIdentifier.Request(
+            var result = await identifier.IdentifyAsync(id, new CatalogIdentifier.Request(
                 tmdbId, request.MediaType, request.SeasonNumber, request.EpisodeNumber), ct);
-            if (!linked) return Error(404, $"TMDB ID {tmdbId} not found on TMDB");
-            return Json(ToOut((await catalog.GetCollectionAsync(id, ct))!));
+            return result switch
+            {
+                CatalogIdentifier.IdentifyResult.Linked => Json(ToOut((await catalog.GetCollectionAsync(id, ct))!)),
+                CatalogIdentifier.IdentifyResult.CollectionNotFound => Error(404, "Collection not found"),
+                CatalogIdentifier.IdentifyResult.LookupFailed => Error(502, "TMDB lookup failed"),
+                _ => Error(404, $"TMDB ID {tmdbId} not found on TMDB"),
+            };
         });
 
         app.MapPost("/collections/{id:int}/reidentify", async (int id, [FromBody] IdentifyRequest? request, Catalog catalog,
             CatalogIdentifier identifier, CancellationToken ct) =>
         {
-            if (await catalog.GetCollectionAsync(id, ct) is null) return Error(404, "Collection not found");
-
-            await identifier.ReidentifyAsync(id, new CatalogIdentifier.Request(
+            var result = await identifier.ReidentifyAsync(id, new CatalogIdentifier.Request(
                 request?.TmdbId, request?.MediaType, request?.SeasonNumber, request?.EpisodeNumber), ct);
-            return Json(ToOut((await catalog.GetCollectionAsync(id, ct))!));
+            return result switch
+            {
+                CatalogIdentifier.IdentifyResult.Linked => Json(ToOut((await catalog.GetCollectionAsync(id, ct))!)),
+                CatalogIdentifier.IdentifyResult.CollectionNotFound => Error(404, "Collection not found"),
+                CatalogIdentifier.IdentifyResult.LookupFailed => Error(502, "TMDB lookup failed, nothing was changed"),
+                _ => Error(404, request?.TmdbId is { } tmdbId
+                    ? $"TMDB ID {tmdbId} not found on TMDB"
+                    : "No TMDB match for this collection, nothing was changed"),
+            };
         });
     }
 

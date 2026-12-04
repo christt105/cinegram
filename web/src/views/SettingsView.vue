@@ -121,6 +121,7 @@
       title="Batch identify"
       :description="`Link the ${selectedOrphanIds.length} selected ${selectedOrphanIds.length === 1 ? 'collection' : 'collections'} to one TMDB movie or series.`"
       :busy="identifyingBatch"
+      ask-media-type
       @close="batchDialogOpen = false"
       @submit="identifyBatch"
     />
@@ -229,15 +230,7 @@ const openIdentifyModal = (orphan: any) => {
   activeOrphanId.value = orphan.id;
   activeOrphanName.value = orphan.name;
   
-  // Clean up name for search query (remove tags like [1080p], .zip, etc.)
-  let cleanQuery = orphan.name
-    .replace(/\[.*?\]/g, "")
-    .replace(/\(.*?\)/g, "")
-    .replace(/\.(zip|7z|rar|mkv|mp4|avi)$/i, "")
-    .replace(/[-_]+/g, " ")
-    .trim();
-    
-  searchQuery.value = cleanQuery;
+  searchQuery.value = orphan.search_query || orphan.name || "";
   searchModalOpen.value = true;
 };
 
@@ -270,7 +263,7 @@ const selectTMDBResult = async (result: TmdbSearchResult) => {
 const batchDialogOpen = ref(false);
 const identifyingBatch = ref(false);
 
-const identifyBatch = async (tmdbId: number) => {
+const identifyBatch = async (tmdbId: number, mediaType?: 'movie' | 'tv') => {
   if (selectedOrphanIds.value.length === 0) return;
   identifyingBatch.value = true;
   try {
@@ -279,11 +272,15 @@ const identifyBatch = async (tmdbId: number) => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         collection_ids: selectedOrphanIds.value,
-        tmdb_id: tmdbId
+        tmdb_id: tmdbId,
+        media_type: mediaType
       })
     });
     if (res.ok) {
-      notify.success("Batch identification completed successfully.");
+      const { results } = await res.json() as { results: { status: string }[] };
+      const failed = results.filter(r => r.status !== "success").length;
+      if (failed > 0) notify.error(`${failed} of ${results.length} collections could not be identified.`);
+      else notify.success("Batch identification completed successfully.");
       batchDialogOpen.value = false;
       fetchOrphans();
       refreshStatus();

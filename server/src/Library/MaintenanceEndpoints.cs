@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Cinegram.Backups;
 using Cinegram.Data;
 using Cinegram.Infrastructure;
+using Cinegram.Tmdb;
 using Cinegram.Watch;
 
 namespace Cinegram.Library;
@@ -13,13 +14,17 @@ public static class MaintenanceEndpoints
 {
     public sealed record OrphanFileOut(int Id, string Filename, long Filesize);
 
-    public sealed record OrphanOut(int Id, string? Name, string? Quality, int FilesCount, List<OrphanFileOut> Files);
+    /// <summary><see cref="SearchQuery"/> is the title the release-name parser reads from the
+    /// first file's name, to seed a TMDB search.</summary>
+    public sealed record OrphanOut(
+        int Id, string? Name, string? Quality, int FilesCount, List<OrphanFileOut> Files, string SearchQuery);
 
     public sealed record BatchResult(int CollectionId, string Status, string? Error = null);
 
     public record BatchRequest(
         [property: JsonPropertyName("collection_ids")] List<int>? CollectionIds,
-        [property: JsonPropertyName("tmdb_id")] int? TmdbId);
+        [property: JsonPropertyName("tmdb_id")] int? TmdbId,
+        [property: JsonPropertyName("media_type")] string? MediaType = null);
 
     public static void Map(IEndpointRouteBuilder app)
     {
@@ -39,28 +44,27 @@ public static class MaintenanceEndpoints
 
         app.MapGet("/maintenance/orphans", async (Catalog catalog, CancellationToken ct) =>
             Json((await catalog.ListOrphansAsync(ct)).Select(c => new OrphanOut(c.Id, c.Name, c.Quality, c.Files.Count,
-                c.Files.Select(f => new OrphanFileOut(f.Id, f.Filename, f.Filesize)).ToList()))));
+                c.Files.Select(f => new OrphanFileOut(f.Id, f.Filename, f.Filesize)).ToList(),
+                ReleaseNameParser.Parse(c.Files.OrderBy(f => f.Id).FirstOrDefault()?.Filename ?? c.Name ?? "").CleanName))));
 
         app.MapPost("/maintenance/identify-batch", async ([FromBody] BatchRequest? request, CatalogIdentifier identifier,
             CancellationToken ct) =>
         {
             if (request is not { CollectionIds: { } ids, TmdbId: { } tmdbId })
                 return Error(422, "collection_ids and tmdb_id are required");
+            if (request.MediaType is not null && TmdbMediaType.Normalize(request.MediaType) is null)
+                return Error(422, "media_type must be movie or tv");
 
             var results = new List<BatchResult>();
             foreach (var id in ids)
             {
-                try
+                results.Add(await identifier.IdentifyAsync(id, new CatalogIdentifier.Request(tmdbId, request.MediaType), ct) switch
                 {
-                    results.Add(await identifier.IdentifyAsync(id, new CatalogIdentifier.Request(tmdbId), ct)
-                        ? new BatchResult(id, "success")
-                        : new BatchResult(id, "error", "Collection not found or TMDB id not found"));
-                }
-                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
-                {
-                    Log.Error($"[Maintenance] Failed to identify collection {id} in batch", ex);
-                    results.Add(new BatchResult(id, "error", "TMDB request failed"));
-                }
+                    CatalogIdentifier.IdentifyResult.Linked => new BatchResult(id, "success"),
+                    CatalogIdentifier.IdentifyResult.CollectionNotFound => new BatchResult(id, "error", "Collection not found"),
+                    CatalogIdentifier.IdentifyResult.LookupFailed => new BatchResult(id, "error", "TMDB request failed"),
+                    _ => new BatchResult(id, "error", "TMDB id not found"),
+                });
             }
 
             return Json(new { status = "ok", results });

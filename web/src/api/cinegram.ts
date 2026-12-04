@@ -176,12 +176,13 @@ export async function confirmWatchedFile(
   id: number,
   tmdbId: number,
   season?: number | null,
-  episode?: number | null
+  episode?: number | null,
+  mediaType?: 'movie' | 'tv' | null
 ): Promise<WatchedFileResolution> {
   const res = await fetch(`${apiUrl}/watch/${id}/confirm`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tmdb_id: tmdbId, season, episode })
+    body: JSON.stringify({ tmdb_id: tmdbId, season, episode, media_type: mediaType ?? undefined })
   });
   if (!res.ok) {
     throw new Error(`Failed to confirm watched file ${id}: ${res.statusText}`);
@@ -215,12 +216,13 @@ export async function correctWatchedFile(
   id: number,
   tmdbId: number,
   season?: number | null,
-  episode?: number | null
+  episode?: number | null,
+  mediaType?: 'movie' | 'tv' | null
 ): Promise<WatchedFileResolution> {
   const res = await fetch(`${apiUrl}/watch/${id}/correct`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tmdb_id: tmdbId, season, episode })
+    body: JSON.stringify({ tmdb_id: tmdbId, season, episode, media_type: mediaType ?? undefined })
   });
   if (!res.ok) {
     throw new Error(`Failed to correct watched file ${id}: ${res.statusText}`);

@@ -62,7 +62,8 @@ public class FileHandler
             FwdFromType: forward.FromType,
             FwdFromId: forward.FromId,
             FwdFromName: forward.FromName,
-            FwdFromHidden: forward.Hidden);
+            FwdFromHidden: forward.Hidden,
+            JoinByName: true);
 
         var message = @$"📥 New file received:
 Id: {uploadFile.MessageId}
@@ -118,7 +119,7 @@ Please reply to this message with the numeric TMDB ID to link it manually.";
                     if (int.TryParse(text.Trim(), out var tmdbId))
                     {
                         await _bot.SendMessage(answer.Chat.Id, $"Attempting to link with TMDB ID {tmdbId}...");
-                        var success = await _identifier.IdentifyAsync(result.CollectionId, new CatalogIdentifier.Request(tmdbId));
+                        var success = await _identifier.IdentifyAsync(result.CollectionId, new CatalogIdentifier.Request(tmdbId)) == CatalogIdentifier.IdentifyResult.Linked;
                         if (success)
                         {
                             await _bot.SendMessage(answer.Chat.Id, "✅ File linked successfully.");

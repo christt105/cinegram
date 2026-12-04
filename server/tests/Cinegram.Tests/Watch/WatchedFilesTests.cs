@@ -353,6 +353,42 @@ public class WatchedFilesTests : IAsyncLifetime
         Assert.Equal((0.0, (int?)null), (guess.Confidence, guess.TmdbId));
     }
 
+    [Fact]
+    public async Task Correct_WithAMediaTypeAsksTmdbForExactlyThatKind()
+    {
+        var created = await Report("downloads/typed.mkv", "Typed.mkv");
+
+        var data = await Json(await Resolve(created.Id, "correct", new { tmdb_id = 42, media_type = "movie" }));
+
+        Assert.Equal(("movie", "A movie sharing the id"),
+            (data.GetProperty("media_type").GetString(), data.GetProperty("title").GetString()));
+        Assert.Equal([("movie", 42)], _tmdb.ExactLookups);
+    }
+
+    [Fact]
+    public async Task Correct_TakesSeriesAsTv()
+    {
+        var created = await Report("downloads/series.mkv", "Series.mkv");
+
+        var data = await Json(await Resolve(created.Id, "correct", new { tmdb_id = 42, media_type = "series", season = 1, episode = 4 }));
+
+        Assert.Equal("tv", data.GetProperty("media_type").GetString());
+        Assert.Equal(HttpStatusCode.UnprocessableEntity,
+            (await Resolve(created.Id, "correct", new { tmdb_id = 42, media_type = "person" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Confirm_OfTheGuessUsesTheGuessedKind()
+    {
+        var created = await Report("downloads/guessed.mkv");
+        Assert.Equal(("tv", 42), (created.GuessMediaType, created.GuessTmdbId!.Value));
+
+        var outcome = await _store.ResolveAsync(created.Id, 42, null, null, "confirmed");
+
+        Assert.Equal("tv", outcome.Resolution!.MediaType);
+        Assert.Equal([("tv", 42)], _tmdb.ExactLookups);
+    }
+
     private class StubLookup : ITmdbLookup
     {
         public Func<string, TmdbTitle?>? OnFilename { get; set; }
@@ -383,8 +419,20 @@ public class WatchedFilesTests : IAsyncLifetime
         public Task<int?> GetTvdbIdAsync(int tvId, CancellationToken ct = default) =>
             Task.FromResult<int?>(tvId == 42 ? 9999 : null);
 
-        public Task<TmdbTitle?> GetAsync(string mediaType, int tmdbId, CancellationToken ct = default) =>
-            throw new NotSupportedException();
+        public List<(string, int)> ExactLookups { get; } = [];
+
+        public Task<TmdbTitle?> GetAsync(string mediaType, int tmdbId, CancellationToken ct = default)
+        {
+            ExactLookups.Add((mediaType, tmdbId));
+            if (FailLookups) throw new TmdbUnavailableException("TMDB answered 503");
+            return Task.FromResult((mediaType, tmdbId) switch
+            {
+                ("tv", 42) => new TmdbTitle(42, "tv", Name: "Stub Show", FirstAirDate: "2020-05-01"),
+                ("movie", 42) => new TmdbTitle(42, "movie", Title: "A movie sharing the id", ReleaseDate: "1990-01-01"),
+                ("movie", 100) => new TmdbTitle(100, "movie", Title: "Corrected Movie", ReleaseDate: "2019-03-01"),
+                _ => null,
+            });
+        }
 
         public Task<IReadOnlyList<TmdbSearchHit>> SearchAsync(string query, string kind, CancellationToken ct = default) =>
             throw new NotSupportedException();

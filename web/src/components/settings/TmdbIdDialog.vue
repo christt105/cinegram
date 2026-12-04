@@ -16,6 +16,16 @@
       />
       <p v-if="error" :id="errorId" class="tmdb-id-error" role="alert">{{ error }}</p>
       <p v-else :id="hintId" class="tmdb-id-hint">The number in the title's TMDB address, as in themoviedb.org/tv/209867.</p>
+      <fieldset
+        v-if="askMediaType"
+        class="tmdb-id-type"
+        :aria-describedby="typeError ? typeErrorId : undefined"
+      >
+        <legend class="tmdb-id-label">Type</legend>
+        <label><input v-model="mediaType" type="radio" value="movie" :name="typeName" /> Movie</label>
+        <label><input v-model="mediaType" type="radio" value="tv" :name="typeName" /> Series</label>
+      </fieldset>
+      <p v-if="typeError" :id="typeErrorId" class="tmdb-id-error" role="alert">{{ typeError }}</p>
     </form>
     <template #footer>
       <button type="button" class="glass-button" @click="emit('close')">Cancel</button>
@@ -28,20 +38,25 @@
 import { ref, useId } from 'vue'
 import BaseModal from '../BaseModal.vue'
 
-/** Asks for a TMDB id on BaseModal, accepting only a positive whole number. Enter submits. */
-withDefaults(defineProps<{
+/**
+ * Asks for a TMDB id on BaseModal, accepting only a positive whole number. Enter submits. With
+ * askMediaType it also asks whether the id is a movie or a series, since TMDB reuses ids across both.
+ */
+const props = withDefaults(defineProps<{
   title: string
   description: string
   submitLabel?: string
   busy?: boolean
+  askMediaType?: boolean
 }>(), {
   submitLabel: 'Identify',
   busy: false,
+  askMediaType: false,
 })
 
 const emit = defineEmits<{
   close: []
-  submit: [tmdbId: number]
+  submit: [tmdbId: number, mediaType?: 'movie' | 'tv']
 }>()
 
 const value = ref('')
@@ -51,6 +66,10 @@ const inputId = useId()
 const descriptionId = useId()
 const errorId = useId()
 const hintId = useId()
+const typeErrorId = useId()
+const typeName = useId()
+const mediaType = ref<'movie' | 'tv' | null>(null)
+const typeError = ref<string | null>(null)
 
 const submit = () => {
   const text = value.value.trim()
@@ -59,7 +78,12 @@ const submit = () => {
     return
   }
   error.value = null
-  emit('submit', Number(text))
+  if (props.askMediaType && !mediaType.value) {
+    typeError.value = 'Choose whether the id is a movie or a series.'
+    return
+  }
+  typeError.value = null
+  emit('submit', Number(text), mediaType.value ?? undefined)
 }
 </script>
 
@@ -94,6 +118,30 @@ const submit = () => {
 
 .tmdb-id-form input[aria-invalid='true'] {
   border-color: var(--error);
+}
+
+.tmdb-id-type {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.tmdb-id-type legend {
+  width: 100%;
+  padding: 0;
+  margin-bottom: 0.25rem;
+}
+
+.tmdb-id-type label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  color: var(--on-surface);
+  cursor: pointer;
 }
 
 .tmdb-id-hint,

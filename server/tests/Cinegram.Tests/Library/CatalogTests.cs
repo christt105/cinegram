@@ -73,10 +73,12 @@ public class CatalogTests : IAsyncLifetime
     private Task<Catalog.UploadOutcome> Upload(
         string filename, string mimeType = "video/x-matroska", int? messageId = null, long? documentId = null,
         int? userMessageId = null, int? tmdbId = null, string? fwdFromType = null, string? fwdFromId = null,
-        string? fwdFromName = null, bool fwdFromHidden = false, string? probe = null) =>
+        string? fwdFromName = null, bool fwdFromHidden = false, string? probe = null, string? mediaType = null,
+        int? collectionId = null, bool joinByName = true) =>
         _catalog.AddFileAsync(new Catalog.FileUpload(
             messageId ?? _nextMessageId++, filename, 1048576, mimeType, new DateTime(2026, 10, 13, 8, 0, 0, DateTimeKind.Utc),
-            userMessageId, tmdbId, probe, "bot", documentId, fwdFromType, fwdFromId, fwdFromName, fwdFromHidden));
+            userMessageId, tmdbId, probe, "bot", documentId, fwdFromType, fwdFromId, fwdFromName, fwdFromHidden,
+            mediaType, collectionId, joinByName));
 
     private async Task<T> Add<T>(T entity) where T : class
     {
@@ -298,7 +300,8 @@ public class CatalogTests : IAsyncLifetime
         _tmdb.Add(Show(67075, "Mob Psycho 100"));
         var collection = await Add(new Collection { Name = "Mob Psycho 100 II - OVA" });
 
-        Assert.True(await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier.Request(67075, "tv", 0, 1)));
+        Assert.Equal(CatalogIdentifier.IdentifyResult.Linked,
+            await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier.Request(67075, "tv", 0, 1)));
 
         var row = await Row(collection.Id);
         Assert.Equal((null, 1, 0), (row.SeasonId, row.Episode!.EpisodeNumber, row.Episode.Season!.SeasonNumber));
@@ -396,7 +399,8 @@ public class CatalogTests : IAsyncLifetime
         var series = await Add(new Series { TmdbId = 1396, ManualTitle = "Breaking Bad" });
         var collection = await Add(new Collection { Name = "Breaking Bad S02E03" });
 
-        Assert.True(await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier.Request()));
+        Assert.Equal(CatalogIdentifier.IdentifyResult.Linked,
+            await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier.Request()));
 
         Assert.Equal(series.Id, (await Row(collection.Id)).Episode!.Season!.SeriesId);
         Assert.Empty(_tmdb.Searches);
@@ -1048,6 +1052,253 @@ public class CatalogTests : IAsyncLifetime
         Assert.False(called);
     }
 
+    // Collection names and joining
+
+    [Theory]
+    [InlineData("Toy.Story.4.2019.1080p.mkv", "video/x-matroska", "Toy.Story.4.2019.1080p")]
+    [InlineData("Kill Bill Vol. 1 (2003).zip.001", "application/zip", "Kill Bill Vol. 1 (2003)")]
+    [InlineData("La_colina_de_las_amapolas_2011_LasCositas_zip.001", null, "La_colina_de_las_amapolas_2011_LasCositas")]
+    [InlineData("Arco (2025).7z.002", "application/x-7z-compressed", "Arco (2025)")]
+    [InlineData("The.Batman.2022.part01.rar", "application/vnd.rar", "The.Batman.2022")]
+    [InlineData("The.Batman.2022.r00", null, "The.Batman.2022")]
+    [InlineData("Spider-Man No Way Home Ext. (1080p).001", null, "Spider-Man No Way Home Ext. (1080p)")]
+    [InlineData("Historias Corrientes La Película (1080p).zip", "application/zip", "Historias Corrientes La Película (1080p)")]
+    [InlineData("The Office - S07E09 - WUPHF.com.mkv", "video/x-matroska", "The Office - S07E09 - WUPHF.com")]
+    [InlineData("Movie.m4v", "video/mp4", "Movie")]
+    [InlineData("notes.txt", "text/plain", "notes.txt")]
+    public void A_collection_is_named_after_the_whole_base_name(string filename, string? mimeType, string expected) =>
+        Assert.Equal(expected, CollectionNames.BaseName(filename, mimeType));
+
+    [Fact]
+    public async Task A_dotted_scene_name_is_kept_whole_and_identified_by_its_full_title()
+    {
+        _tmdb.Add(Movie(301528, "Toy Story 4", "2019-06-19"), searchAs: "Toy Story 4");
+
+        var result = await Upload("Toy.Story.4.2019.1080p.mkv");
+
+        Assert.Equal("Toy.Story.4.2019.1080p", (await Row(result.CollectionId)).Name);
+        Assert.Equal(301528, (await _catalog.GetMovieAsync(result.MovieId!.Value))!.TmdbId);
+        Assert.DoesNotContain("Toy", _tmdb.Searches);
+    }
+
+    [Fact]
+    public async Task Split_volumes_of_two_titles_sharing_a_prefix_stay_apart()
+    {
+        _tmdb.Add(Movie(24, "Kill Bill Vol. 1", "2003-10-10"), searchAs: "Kill Bill Vol 1");
+        _tmdb.Add(Movie(393, "Kill Bill Vol. 2", "2004-04-16"), searchAs: "Kill Bill Vol 2");
+
+        var one = await Upload("Kill Bill Vol. 1 (2003).zip.001", "application/zip");
+        var oneB = await Upload("Kill Bill Vol. 1 (2003).zip.002", "application/zip");
+        var two = await Upload("Kill Bill Vol. 2 (2004).zip.001", "application/zip");
+        var twoB = await Upload("Kill Bill Vol. 2 (2004).zip.002", "application/zip");
+
+        Assert.Equal(one.CollectionId, oneB.CollectionId);
+        Assert.Equal(two.CollectionId, twoB.CollectionId);
+        Assert.NotEqual(one.CollectionId, two.CollectionId);
+        Assert.Equal("Kill Bill Vol. 2 (2004)", (await Row(two.CollectionId)).Name);
+        Assert.Equal(24, (await _catalog.GetMovieAsync(one.MovieId!.Value))!.TmdbId);
+        Assert.Equal(393, (await _catalog.GetMovieAsync(two.MovieId!.Value))!.TmdbId);
+    }
+
+    [Fact]
+    public async Task A_dotted_episode_name_links_its_series_season_and_episode()
+    {
+        _tmdb.Add(Show(62560, "Mr. Robot", "2015-06-24"), searchAs: "Mr Robot");
+
+        var result = await Upload("Mr. Robot S01E01.mkv");
+
+        var collection = await Row(result.CollectionId);
+        Assert.Equal("Mr. Robot S01E01", collection.Name);
+        Assert.Equal((1, 1), (collection.Episode!.Season!.SeasonNumber, collection.Episode.EpisodeNumber));
+    }
+
+    [Fact]
+    public async Task An_upload_for_a_series_takes_season_and_episode_from_the_file_name()
+    {
+        _tmdb.Add(Movie(4242, "A movie with the same id"));
+        _tmdb.Add(Show(4242, "Show"));
+
+        var result = await Upload("Show.S02E05.1080p.mkv", tmdbId: 4242, mediaType: "series", joinByName: false);
+
+        var collection = await Row(result.CollectionId);
+        Assert.Null(collection.SeasonId);
+        Assert.Equal((2, 5), (collection.Episode!.Season!.SeasonNumber, collection.Episode.EpisodeNumber));
+        Assert.Empty(await _catalog.ListMoviesAsync());
+    }
+
+    [Fact]
+    public async Task The_uploader_puts_later_volumes_in_the_collection_it_names()
+    {
+        var earlier = await Upload("Postres.zip.001", "application/zip");
+
+        var first = await Upload("Postres.zip.001", "application/zip", joinByName: false);
+        var second = await Upload("Postres.zip.002", "application/zip", collectionId: first.CollectionId, joinByName: false);
+
+        Assert.NotEqual(earlier.CollectionId, first.CollectionId);
+        Assert.Equal(first.CollectionId, second.CollectionId);
+        Assert.Single((await Row(earlier.CollectionId)).Files);
+    }
+
+    [Fact]
+    public async Task A_volume_already_in_a_collection_starts_another_set()
+    {
+        var first = await Upload("Avatar (4K HDR).zip.001", "application/zip");
+        await Upload("Avatar (4K HDR).zip.002", "application/zip");
+
+        var again = await Upload("Avatar (4K HDR).zip.001", "application/zip");
+        var againB = await Upload("Avatar (4K HDR).zip.002", "application/zip");
+
+        Assert.NotEqual(first.CollectionId, again.CollectionId);
+        Assert.Equal(again.CollectionId, againB.CollectionId);
+        Assert.Equal(2, (await Row(first.CollectionId)).Files.Count);
+    }
+
+    [Fact]
+    public async Task Volumes_never_join_a_video_collection()
+    {
+        var video = await Upload("Postres.mkv");
+
+        var part = await Upload("Postres.zip.001", "application/zip");
+
+        Assert.NotEqual(video.CollectionId, part.CollectionId);
+    }
+
+    // Media type and library matching
+
+    [Fact]
+    public async Task The_chosen_type_picks_the_series_when_a_movie_shares_its_id()
+    {
+        _tmdb.Add(Movie(1396, "Another 1396"));
+        _tmdb.Add(Show(1396, "Breaking Bad"));
+        var orphan = (await Upload("zzqx something.mkv")).CollectionId;
+
+        await Json(await _http.PostAsJsonAsync($"/collections/{orphan}/identify", new { tmdb_id = 1396, media_type = "series" }));
+
+        Assert.NotNull((await Row(orphan)).SeasonId);
+        Assert.Empty(await _catalog.ListMoviesAsync());
+        Assert.DoesNotContain(("movie", 1396), _tmdb.Lookups);
+    }
+
+    [Fact]
+    public async Task A_batch_identification_uses_the_chosen_type()
+    {
+        _tmdb.Add(Movie(1396, "Another 1396"));
+        _tmdb.Add(Show(1396, "Breaking Bad"));
+        var orphan = (await Upload("zzqx something.mkv")).CollectionId;
+
+        await Json(await _http.PostAsJsonAsync("/maintenance/identify-batch",
+            new { collection_ids = new[] { orphan }, tmdb_id = 1396, media_type = "tv" }));
+
+        Assert.Single(await _catalog.ListSeriesAsync());
+        Assert.Empty(await _catalog.ListMoviesAsync());
+        Assert.Equal((HttpStatusCode)422, (await _http.PostAsJsonAsync("/maintenance/identify-batch",
+            new { collection_ids = new[] { orphan }, tmdb_id = 1396, media_type = "person" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_library_match_respects_the_year()
+    {
+        var old = await Add(new Movie { TmdbId = 841, Title = "Dune", ReleaseYear = 1984 });
+        await Add(new Collection { Name = "Dune 1984", MovieId = old.Id });
+        _tmdb.Add(Movie(438631, "Dune", "2021-09-15"), searchAs: "Dune");
+
+        var recent = await Upload("Dune (2021).mkv");
+        var again = await Upload("Dune (1984).mkv");
+
+        Assert.Equal(438631, (await _catalog.GetMovieAsync(recent.MovieId!.Value))!.TmdbId);
+        Assert.Equal(old.Id, again.MovieId);
+    }
+
+    [Fact]
+    public async Task Orphans_carry_a_search_query_parsed_from_their_first_file()
+    {
+        await Upload("Vaiana.2016.1080p.zqx.mkv");
+
+        var body = Assert.Single((await Json(await _http.GetAsync("/maintenance/orphans"))).EnumerateArray());
+
+        Assert.Equal("Vaiana", body.GetProperty("search_query").GetString());
+    }
+
+    // Re-identifying a collection
+
+    [Fact]
+    public async Task A_forwarded_series_linked_as_the_movie_with_its_id_reidentifies_to_the_series()
+    {
+        _tmdb.Add(Movie(3557, "Leroy räumt auf"));
+        _tmdb.Add(Show(3557, "Caminando entre dinosaurios", "1999-10-04"));
+        var orphan = (await Upload("caminando bien.7z.001", "application/x-7z-compressed")).CollectionId;
+        await Upload("caminando bien.7z.002", "application/x-7z-compressed");
+        await _identifier.IdentifyAsync(orphan, new CatalogIdentifier.Request(3557));
+        Assert.NotNull((await Row(orphan)).MovieId);
+
+        var body = await Json(await _http.PostAsJsonAsync($"/collections/{orphan}/reidentify", new { tmdb_id = 3557, media_type = "tv" }));
+
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("movie_id").ValueKind);
+        var row = await Row(orphan);
+        Assert.Equal((1, null), (row.Season!.SeasonNumber, row.EpisodeId));
+        Assert.Equal(2, row.Files.Count);
+        Assert.Empty(await _catalog.ListMoviesAsync());
+    }
+
+    [Fact]
+    public async Task A_failed_reidentification_keeps_the_title_and_its_edits()
+    {
+        _tmdb.Add(Show(3557, "Caminando entre dinosaurios"));
+        var movie = await Add(new Movie { TmdbId = 3557, Title = "Edited title", Notes = "my notes", PosterPath = "/mine.jpg" });
+        var collection = await Add(new Collection { Name = "caminando bien", MovieId = movie.Id });
+        _tmdb.FailLookups = true;
+
+        var detail = await Detail(await _http.PostAsJsonAsync($"/collections/{collection.Id}/reidentify",
+            new { tmdb_id = 3557, media_type = "tv" }), HttpStatusCode.BadGateway);
+
+        Assert.Equal("TMDB lookup failed, nothing was changed", detail);
+        Assert.Equal(movie.Id, (await Row(collection.Id)).MovieId);
+        var kept = (await _catalog.GetMovieAsync(movie.Id))!;
+        Assert.Equal(("Edited title", "my notes", "/mine.jpg"), (kept.Title, kept.Notes, kept.PosterPath));
+        Assert.Empty(await _catalog.ListSeriesAsync());
+    }
+
+    [Fact]
+    public async Task A_reidentification_with_no_match_keeps_the_title()
+    {
+        var movie = await Add(new Movie { TmdbId = 1, Title = "Something" });
+        var collection = await Add(new Collection { Name = "zzqx nothing", MovieId = movie.Id });
+
+        Assert.Equal("No TMDB match for this collection, nothing was changed",
+            await Detail(await _http.PostAsJsonAsync($"/collections/{collection.Id}/reidentify", new { }), HttpStatusCode.NotFound));
+        Assert.Equal("TMDB ID 77 not found on TMDB",
+            await Detail(await _http.PostAsJsonAsync($"/collections/{collection.Id}/reidentify", new { tmdb_id = 77, media_type = "movie" }),
+                HttpStatusCode.NotFound));
+        Assert.Equal(movie.Id, (await Row(collection.Id)).MovieId);
+        Assert.Equal("Collection not found",
+            await Detail(await _http.PostAsJsonAsync("/collections/999/reidentify", new { }), HttpStatusCode.NotFound));
+    }
+
+    [Fact]
+    public async Task Identifying_while_tmdb_is_down_is_a_502()
+    {
+        var orphan = await Add(new Collection { Name = "Something" });
+        _tmdb.FailLookups = true;
+
+        Assert.Equal("TMDB lookup failed",
+            await Detail(await _http.PostAsJsonAsync($"/collections/{orphan.Id}/identify", new { tmdb_id = 5, media_type = "movie" }),
+                HttpStatusCode.BadGateway));
+    }
+
+    [Fact]
+    public async Task Reidentifying_a_movie_or_series_while_tmdb_is_down_is_a_502()
+    {
+        var movie = await Add(new Movie { TmdbId = 1, Title = "Kept" });
+        var series = await Add(new Series { TmdbId = 2, ManualTitle = "Kept" });
+        _tmdb.FailLookups = true;
+
+        await Detail(await _http.PostAsync($"/movies/{movie.Id}/reidentify?new_tmdb_id=3", null), HttpStatusCode.BadGateway);
+        await Detail(await _http.PostAsync($"/series/{series.Id}/reidentify?new_tmdb_id=3", null), HttpStatusCode.BadGateway);
+        await Detail(await _http.PostAsJsonAsync("/maintenance/create-media", new { tmdb_id = 3, media_type = "movie" }),
+            HttpStatusCode.BadGateway);
+        Assert.Equal("Kept", (await _catalog.GetMovieAsync(movie.Id))!.Title);
+    }
+
     private sealed class FakeTmdb : ITmdbApi
     {
         private readonly Dictionary<(string, int), TmdbTitle> _titles = new();
@@ -1058,6 +1309,7 @@ public class CatalogTests : IAsyncLifetime
         public List<(string, int)> Lookups { get; } = [];
         public List<string> Searches { get; } = [];
         public bool FailSearches { get; set; }
+        public bool FailLookups { get; set; }
 
         public void Add(TmdbTitle title, string? searchAs = null)
         {
@@ -1070,6 +1322,7 @@ public class CatalogTests : IAsyncLifetime
         public Task<TmdbTitle?> GetAsync(string mediaType, int id, CancellationToken ct = default)
         {
             Lookups.Add((mediaType, id));
+            if (FailLookups) throw new TmdbUnavailableException("TMDB answered 503");
             return Task.FromResult(_titles.GetValueOrDefault((mediaType, id)));
         }
 
