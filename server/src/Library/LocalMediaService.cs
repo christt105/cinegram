@@ -1,6 +1,9 @@
+using Microsoft.EntityFrameworkCore;
 using Cinegram.Data;
 using Cinegram.Infrastructure;
+using Cinegram.Jellyfin;
 using Cinegram.MediaFiles;
+using Cinegram.Titles;
 
 namespace Cinegram.Library;
 
@@ -14,11 +17,15 @@ public class LocalMediaService
 
     private readonly Catalog _catalog;
     private readonly LibraryPaths _library;
+    private readonly IDbContextFactory<CinegramDb> _dbFactory;
+    private readonly IReadOnlyList<PathMapping> _pathMappings;
 
-    public LocalMediaService(Catalog catalog, LibraryPaths library)
+    public LocalMediaService(Catalog catalog, LibraryPaths library, IDbContextFactory<CinegramDb> dbFactory, JellyfinSettings jellyfin)
     {
         _catalog = catalog;
         _library = library;
+        _dbFactory = dbFactory;
+        _pathMappings = jellyfin.PathMappings;
     }
 
     /// <summary>
@@ -139,7 +146,8 @@ public class LocalMediaService
 
     /// <summary>
     /// Deletes the collection's downloaded file from disk and clears its local path. The
-    /// collection and its Telegram files are left untouched.
+    /// collection and its Telegram files are left untouched. A file an upload read from is a
+    /// library original, not a download, so it is never deleted.
     /// </summary>
     public async Task<(bool ok, string error)> DeleteLocalCopyAsync(int collectionId)
     {
@@ -153,6 +161,9 @@ public class LocalMediaService
 
         if (!_library.TryResolveInsideLibrary(collection.LocalPath, out var fullPath))
             return (false, "Local path is outside the mounted media library.");
+
+        if (await IsUploadSourceAsync(fullPath))
+            return (false, "This file is the library original Cinegram uploaded to Telegram, not a download, so it is not deleted.");
 
         try
         {
@@ -170,5 +181,15 @@ public class LocalMediaService
             Log.Error($"[LocalMedia] Failed to delete {fullPath}", ex);
             return (false, ex.Message);
         }
+    }
+
+    private async Task<bool> IsUploadSourceAsync(string fullPath)
+    {
+        var target = TitleFilePairing.NormalizePath(fullPath);
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        var uploaded = await db.UploadTasks.AsNoTracking().Select(t => t.Path).ToListAsync();
+        return uploaded
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Any(path => TitleFilePairing.NormalizePath(Path.GetFullPath(PathTranslator.Translate(path, _pathMappings))) == target);
     }
 }

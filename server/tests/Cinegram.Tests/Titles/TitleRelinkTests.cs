@@ -31,12 +31,69 @@ public class TitleRelinkTests
     }
 
     [Fact]
-    public void A_collection_without_a_path_is_linked_when_its_file_is_found_and_left_quiet_when_not()
+    public void A_collection_without_a_path_is_never_linked_and_only_reported_when_a_free_file_of_its_size_exists()
     {
-        var plan = Plan([Episode(1, 1, null, 300), Episode(2, 2, null, 300)], [Jellyfin("E01.mkv", 300, 1)], "E01.mkv");
+        var plan = Plan([Episode(1, 1, null, 300), Episode(2, 2, null, 300), Episode(3, 3, null, 500), Episode(4, 3, $"{Dir}/E03.mkv", 500)],
+            [Jellyfin("E01.mkv", 300, 1), Jellyfin("E03.mkv", 500, 3)], "E01.mkv", "E03.mkv");
 
-        Assert.Equal([1], plan.Changed.Select(c => c.CollectionId));
-        Assert.Null(plan.Changed[0].OldPath);
+        Assert.Empty(plan.Changed);
+        var unresolved = Assert.Single(plan.Unresolved);
+        Assert.Equal((1, TitleRelink.NeverLinked), (unresolved.CollectionId, unresolved.Reason));
+    }
+
+    [Fact]
+    public void Movie_copies_uploaded_from_the_library_are_reported_and_never_linked_to_their_originals()
+    {
+        const string movieDir = "/data/media/Peliculas/Cariño, Cuánto Te Odio (2021) [tmdbid-603661]";
+        TitleCollection Uploaded(int id, string name, params (string File, long Size)[] files) =>
+            new(id, name, null, null, null, files.Select(f => new TitleCollectionFile(f.File, f.Size)).ToList());
+        var originals = new[]
+        {
+            new TitleFile($"{movieDir}/Cariño, Cuánto Te Odio (2021).mkv", 2168455779, null, null),
+            new TitleFile($"{movieDir}/Cariño, Cuánto Te Odio (2021) (2).mkv", 2126524034, null, null),
+            new TitleFile($"{movieDir}/Cariño, Cuánto Te Odio (2021) (3).mkv", 2986678802, null, null),
+            new TitleFile($"{movieDir}/Cariño, Cuánto Te Odio (2021) (4).mkv", 4834402905, null, null),
+            new TitleFile($"{movieDir}/Cariño, Cuánto Te Odio (2021) (5).mkv", 3203297092, null, null),
+        };
+
+        var plan = TitleRelink.Plan(false,
+            [
+                Uploaded(3311, "Cariño, Cuánto Te Odio (2021)", ("Cariño, Cuánto Te Odio (2021).mkv", 2168455779)),
+                Uploaded(3312, "Cariño, Cuánto Te Odio (2021) (2)", ("Cariño, Cuánto Te Odio (2021) (2).mkv", 2126524034)),
+                Uploaded(3313, "Cariño, Cuánto Te Odio (2021) (4)",
+                    ("Cariño, Cuánto Te Odio (2021) (4).zip.001", 4089446400), ("Cariño, Cuánto Te Odio (2021) (4).zip.002", 744956505)),
+                Uploaded(3314, "Cariño, Cuánto Te Odio (2021) (3)", ("Cariño, Cuánto Te Odio (2021) (3).mkv", 2986678802)),
+                Uploaded(3315, "Cariño, Cuánto Te Odio (2021) (5)", ("Cariño, Cuánto Te Odio (2021) (5).mkv", 3203297092)),
+                Uploaded(3316, "Cariño, Cuánto Te Odio (2021) (5)", ("Cariño, Cuánto Te Odio (2021) (5).mkv", 3203297092)),
+            ],
+            originals, _ => true);
+
+        Assert.Empty(plan.Changed);
+        Assert.Equal([3311, 3312, 3314, 3315, 3316], plan.Unresolved.Select(u => u.CollectionId));
+        Assert.All(plan.Unresolved, u => Assert.Equal(TitleRelink.NeverLinked, u.Reason));
+    }
+
+    [Fact]
+    public void Downloaded_episodes_whose_files_were_renamed_are_still_relinked()
+    {
+        const string season = "/data/media/70-79_Media/Series/Cyberpunk Edgerunners [tvdbid-384541]/Season 02";
+        TitleCollection Downloaded(int id, int episode, string tag, long size) =>
+            new(id, $"Cyberpunk Edgerunners S2 - {episode:D2}", $"{season}/Cyberpunk Edgerunners S02E{episode:D2} - {tag}.mkv",
+                2, episode, [new TitleCollectionFile($"S2E{episode:D2}.mkv", size)]);
+        var renamed = new[]
+        {
+            new TitleFile($"{season}/Cyberpunk Edgerunners S02E01 - [1080p].mkv", 1_500_000_000, 2, 1),
+            new TitleFile($"{season}/Cyberpunk Edgerunners S02E01 - [4K].mkv", 6_000_000_000, 2, 1),
+            new TitleFile($"{season}/Cyberpunk Edgerunners S02E02 - [1080p].mkv", 1_400_000_000, 2, 2),
+        };
+
+        var plan = TitleRelink.Plan(true,
+            [Downloaded(3371, 1, "1080p", 1_500_000_000), Downloaded(3382, 1, "4K 4k", 6_000_000_000), Downloaded(3372, 2, "1080p", 1_400_000_000)],
+            renamed, renamed.Select(f => f.Path!).ToHashSet().Contains);
+
+        Assert.Equal([(3371, $"{season}/Cyberpunk Edgerunners S02E01 - [1080p].mkv"), (3382, $"{season}/Cyberpunk Edgerunners S02E01 - [4K].mkv"),
+                (3372, $"{season}/Cyberpunk Edgerunners S02E02 - [1080p].mkv")],
+            plan.Changed.Select(c => (c.CollectionId, c.NewPath)));
         Assert.Empty(plan.Unresolved);
     }
 
@@ -54,7 +111,7 @@ public class TitleRelinkTests
     [Fact]
     public void Two_files_of_the_same_size_are_ambiguous_and_reported()
     {
-        var plan = Plan([Episode(1, 1, $"{Dir}/gone.mkv", 300), Episode(2, 2, null, 500)],
+        var plan = Plan([Episode(1, 1, $"{Dir}/gone.mkv", 300), Episode(2, 2, $"{Dir}/gone2.mkv", 500)],
             [Jellyfin("E01 a.mkv", 300, 1), Jellyfin("E01 b.mkv", 300, 1), Jellyfin("E02 a.mkv", 500, 2), Jellyfin("E02 b.mkv", 500, 2)],
             "E01 a.mkv", "E01 b.mkv", "E02 a.mkv", "E02 b.mkv");
 

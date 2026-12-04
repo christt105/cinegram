@@ -1,7 +1,7 @@
 <template>
   <BaseModal title="Relink files on disk" :subtitle="title" max-width="620px" :describedby="introId" sheet @close="emit('close')">
     <p :id="introId" class="intro">
-      Points each Telegram copy whose file is missing on disk (or was never linked) at the Jellyfin file of the same
+      Points each Telegram copy whose linked file is missing on disk at the Jellyfin file of the same
       {{ mediaType === 'tv' ? 'episode' : 'movie' }} with exactly the same size. Only the link in Cinegram changes; no file is moved,
       renamed or deleted.
     </p>
@@ -73,6 +73,7 @@ const reasons: Record<RelinkReason, string> = {
   ambiguous: 'More than one file on disk has its size, or another copy wants the same file.',
   already_linked: 'The file of its size is already linked to another copy.',
   no_match: props.mediaType === 'tv' ? 'No Jellyfin file of its episode has exactly its size.' : 'No Jellyfin version of the movie has exactly its size.',
+  never_linked: 'Never linked to a file on disk. The Jellyfin file of its size may be the original it was uploaded from, so it is not linked.',
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')
