@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc;
+using Cinegram.Backups;
+using Cinegram.Infrastructure;
 using Cinegram.TelegramBot;
 
 namespace Cinegram.Health;
@@ -20,16 +22,17 @@ public static class HealthEndpoints
     public static void Map(IEndpointRouteBuilder app)
     {
         app.MapGet("/health", (TelegramStatus status, IEnumerable<IHostedService> hosted,
-            [FromServices] UserClientService? account, [FromServices] BotHeartbeat? heartbeat) =>
+            [FromServices] UserClientService? account, [FromServices] BotHeartbeat? heartbeat,
+            [FromServices] DatabaseBackupStatus? backup) =>
         {
-            var report = Read(status, hosted, account, heartbeat, DateTimeOffset.UtcNow);
+            var report = Read(status, hosted, account, heartbeat, DateTimeOffset.UtcNow, backup);
             return Results.Json(report, JsonOptions,
                 statusCode: report.Healthy ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
         });
     }
 
     public static HealthReport Read(TelegramStatus status, IEnumerable<IHostedService> hosted,
-        UserClientService? account, BotHeartbeat? heartbeat, DateTimeOffset now)
+        UserClientService? account, BotHeartbeat? heartbeat, DateTimeOffset now, DatabaseBackupStatus? backup = null)
     {
         var botReport = new BotReport(status.Current, status.Problem, status.Since, heartbeat?.LastAnswer);
 
@@ -37,7 +40,8 @@ public static class HealthEndpoints
             ? null
             : new AccountReport(account.Session, account.IsPremium, account.SessionProblem);
 
-        var loops = hosted.OfType<AfterTelegramStarts>()
+        var loops = hosted.OfType<SupervisedBackgroundService>()
+            .Where(loop => loop is AfterTelegramStarts or DatabaseBackupService)
             .Select(loop =>
             {
                 var current = loop.Status;
@@ -45,6 +49,6 @@ public static class HealthEndpoints
             })
             .ToList();
 
-        return HealthReport.Build(botReport, accountReport, loops, now);
+        return HealthReport.Build(botReport, accountReport, loops, now, backup?.Current);
     }
 }

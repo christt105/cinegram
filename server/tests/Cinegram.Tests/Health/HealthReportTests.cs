@@ -1,4 +1,5 @@
 using Xunit;
+using Cinegram.Backups;
 using Cinegram.Health;
 using Cinegram.Infrastructure;
 using Cinegram.TelegramBot;
@@ -110,5 +111,18 @@ public class HealthReportTests
 
         Assert.Equal(HealthVerdict.Ok, report.Status);
         Assert.Equal([warning], report.Warnings);
+    }
+
+    [Fact]
+    public void A_failed_database_backup_is_a_warning_that_keeps_the_container_healthy()
+    {
+        var backup = new DatabaseBackupState(Now, null, null, "The backup directory /backups does not exist.");
+
+        var report = HealthReport.Build(Bot(TelegramStatus.State.Ready), Restored, [Loop("DatabaseBackup")], Now, backup);
+
+        Assert.True(report.Healthy);
+        Assert.Equal(HealthVerdict.Ok, report.Status);
+        Assert.Equal(["The last database backup failed: The backup directory /backups does not exist."], report.Warnings);
+        Assert.Same(backup, report.DatabaseBackup);
     }
 }

@@ -58,6 +58,17 @@ public static class CinegramServices
         services.AddSingleton(sp => new CoverageReport(sp.GetRequiredService<Catalog>(), sp.GetService<IJellyfinClient>()));
         services.AddTitles(settings.Jellyfin);
         services.AddHostedService<StartupChecks>();
+        if (settings.DatabaseBackup is { } databaseBackup)
+        {
+            services.AddSingleton(databaseBackup);
+            services.AddSingleton<DatabaseBackupStatus>();
+            services.AddSingleton(sp => new DatabaseBackupWriter(
+                sp.GetRequiredService<DatabaseBackup>().WriteSnapshotAsync,
+                settings.Paths.BotDatabase, settings.Paths.UserSession));
+            services.AddSingleton<DatabaseBackupService>();
+            services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<DatabaseBackupService>());
+        }
+
         return services;
     }
 

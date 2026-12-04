@@ -33,7 +33,9 @@ public sealed record JellyfinBackupOptions(
     /// </summary>
     public const int DefaultRetain = 4;
 
-    public static readonly TimeSpan MinimumInterval = TimeSpan.FromHours(1);
+    private const string LogTag = "JellyfinBackup";
+
+    public static readonly TimeSpan MinimumInterval = BackupEnvironment.MinimumInterval;
 
     /// <summary>
     /// Reads the configuration, or returns null when backups are not configured at all.
@@ -53,9 +55,10 @@ public sealed record JellyfinBackupOptions(
         return new JellyfinBackupOptions(
             appDataDir.Trim(),
             subdirectories,
-            ReadInterval(read("JELLYFIN_BACKUP_INTERVAL_HOURS")),
+            BackupEnvironment.ReadInterval(read("JELLYFIN_BACKUP_INTERVAL_HOURS"), "JELLYFIN_BACKUP_INTERVAL_HOURS",
+                DefaultIntervalHours, LogTag),
             ReadChatId(read("JELLYFIN_BACKUP_CHAT_ID"), ownerChatId),
-            ReadRetain(read("JELLYFIN_BACKUP_RETAIN")));
+            BackupEnvironment.ReadRetain(read("JELLYFIN_BACKUP_RETAIN"), "JELLYFIN_BACKUP_RETAIN", DefaultRetain, LogTag));
     }
 
     /// <summary>
@@ -67,26 +70,6 @@ public sealed record JellyfinBackupOptions(
             ? [AppDataDir]
             : Subdirectories.Select(subdir => Path.Combine(AppDataDir, subdir)).ToList();
 
-    private static TimeSpan ReadInterval(string? raw)
-    {
-        var fallback = TimeSpan.FromHours(DefaultIntervalHours);
-        if (string.IsNullOrWhiteSpace(raw)) return fallback;
-
-        if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var hours) || hours <= 0)
-        {
-            Log.Warning($"[JellyfinBackup] JELLYFIN_BACKUP_INTERVAL_HOURS is not a positive number ('{raw}'), " +
-                        $"falling back to {DefaultIntervalHours} hours.");
-            return fallback;
-        }
-
-        var interval = TimeSpan.FromHours(hours);
-        if (interval >= MinimumInterval) return interval;
-
-        Log.Warning($"[JellyfinBackup] JELLYFIN_BACKUP_INTERVAL_HOURS is below the {MinimumInterval.TotalHours} hour " +
-                    "minimum, using the minimum instead.");
-        return MinimumInterval;
-    }
-
     private static long ReadChatId(string? raw, long ownerChatId)
     {
         if (string.IsNullOrWhiteSpace(raw)) return ownerChatId;
@@ -97,17 +80,5 @@ public sealed record JellyfinBackupOptions(
         Log.Warning($"[JellyfinBackup] JELLYFIN_BACKUP_CHAT_ID is not a valid chat id ('{raw}'), " +
                     "sending backups to the owner chat instead.");
         return ownerChatId;
-    }
-
-    private static int ReadRetain(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return DefaultRetain;
-
-        if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var retain))
-            return retain;
-
-        Log.Warning($"[JellyfinBackup] JELLYFIN_BACKUP_RETAIN is not a valid number ('{raw}'), " +
-                    $"falling back to {DefaultRetain}.");
-        return DefaultRetain;
     }
 }

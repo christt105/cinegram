@@ -33,20 +33,7 @@ public class JellyfinBackupService
         Log.Info($"[JellyfinBackup] Enabled: archiving {string.Join(", ", _options.Sources())} " +
                  $"every {_options.Interval.TotalHours}h, keeping the last {_options.Retain} in chat {_options.ChatId}.");
 
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            var delay = BackupSchedule.DelayUntilNextRun(_lastRun.Read(), DateTime.UtcNow, _options.Interval);
-            try
-            {
-                await Task.Delay(delay, stoppingToken);
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-
-            await RunOnceAsync(stoppingToken);
-        }
+        await BackupLoop.RunAsync(_lastRun, _options.Interval, RunOnceAsync, stoppingToken);
     }
 
     private async Task RunOnceAsync(CancellationToken stoppingToken)
@@ -73,7 +60,6 @@ public class JellyfinBackupService
         }
         finally
         {
-            _lastRun.Write(DateTime.UtcNow);
             try
             {
                 if (File.Exists(archivePath)) File.Delete(archivePath);

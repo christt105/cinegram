@@ -161,6 +161,24 @@ public class CinegramServicesTests : IDisposable
     }
 
     [Fact]
+    public void Database_backups_run_without_the_bot_and_show_in_the_health_report()
+    {
+        using var app = Builder(new Dictionary<string, string?> { ["DATABASE_BACKUP_DIR"] = _dir }).Build();
+
+        Assert.Equal(["Startup", "DatabaseBackup"], app.Services.GetServices<IHostedService>()
+            .OfType<SupervisedBackgroundService>().Select(s => s.Name));
+
+        var report = HealthEndpoints.Read(
+            app.Services.GetRequiredService<TelegramStatus>(),
+            app.Services.GetServices<IHostedService>(),
+            null, null, DateTimeOffset.UtcNow,
+            app.Services.GetRequiredService<Cinegram.Backups.DatabaseBackupStatus>());
+
+        Assert.Equal(["DatabaseBackup"], report.Loops.Select(l => l.Name));
+        Assert.NotNull(report.DatabaseBackup);
+    }
+
+    [Fact]
     public void Before_the_bot_starts_the_report_lists_every_bot_loop_waiting()
     {
         var environment = Telegram();
