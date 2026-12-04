@@ -1,5 +1,5 @@
 <template>
-  <BaseModal title="🔍 Re-identify Collection" :subtitle="collection.name" @close="emit('close')">
+  <BaseModal title="Re-identify Collection" :subtitle="collection.name" @close="emit('close')">
     <TmdbSearchPanel
       v-show="step === 'search'"
       media-type="multi"
@@ -16,12 +16,12 @@
         <p style="margin: 0; font-size: 0.8rem; color: #a1a1aa;">Use season 0 for specials and OVAs.</p>
         <div style="display: flex; gap: 1rem; flex-wrap: wrap;">
           <div style="display: flex; flex-direction: column; gap: 0.4rem; flex: 1; min-width: 120px;">
-            <label style="font-size: 0.8rem; color: #a1a1aa; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;">Season</label>
-            <input type="number" v-model.number="seasonNumber" min="0" style="padding: 10px 14px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff; font-size: 1rem; width: 100%; box-sizing: border-box;" />
+            <label :for="seasonInputId" style="font-size: 0.8rem; color: #a1a1aa; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;">Season</label>
+            <input :id="seasonInputId" type="number" v-model.number="seasonNumber" min="0" style="padding: 10px 14px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff; font-size: 1rem; width: 100%; box-sizing: border-box;" />
           </div>
           <div style="display: flex; flex-direction: column; gap: 0.4rem; flex: 1; min-width: 120px;">
-            <label style="font-size: 0.8rem; color: #a1a1aa; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;">Episode <span style="font-weight: 400; text-transform: none;">(empty = season pack)</span></label>
-            <input type="number" v-model.number="episodeNumber" min="1" placeholder="—" style="padding: 10px 14px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff; font-size: 1rem; width: 100%; box-sizing: border-box;" />
+            <label :for="episodeInputId" style="font-size: 0.8rem; color: #a1a1aa; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;">Episode <span style="font-weight: 400; text-transform: none;">(empty = season pack)</span></label>
+            <input :id="episodeInputId" type="number" v-model.number="episodeNumber" min="1" placeholder="—" style="padding: 10px 14px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff; font-size: 1rem; width: 100%; box-sizing: border-box;" />
           </div>
         </div>
       </div>
@@ -40,7 +40,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, useId } from 'vue'
 import { apiUrl } from '../../config'
 import type { TelegramCollection } from '../../api/cinegram'
 import type { TmdbSearchResult } from '../../composables/useTmdbSearch'
@@ -58,6 +58,8 @@ const step = ref<'search' | 'episode-select'>('search')
 const loading = ref(false)
 const pendingTmdbId = ref(0)
 const pendingTitle = ref('')
+const seasonInputId = useId()
+const episodeInputId = useId()
 const seasonNumber = ref(1)
 const episodeNumber = ref<number | null>(null)
 

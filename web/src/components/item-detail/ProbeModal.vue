@@ -1,9 +1,9 @@
 <template>
   <BaseModal title="Technical data from a local file" :subtitle="collectionLabel(collection)" max-width="680px" @close="emit('close')">
     <div style="display: flex; gap: 0.5rem;">
-      <input v-model="query" @keyup.enter="searchLocalFiles" type="text" placeholder="Filter by name…" style="flex: 1; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff;" />
-      <button @click="searchLocalFiles" :disabled="loading" class="glass-button">
-        <Search :size="16" />
+      <input v-model="query" @keydown.enter="searchLocalFiles" type="text" aria-label="Filter local files by name" placeholder="Filter by name…" style="flex: 1; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff;" />
+      <button @click="searchLocalFiles" :disabled="loading" class="glass-button" aria-label="Search local files">
+        <Search :size="16" aria-hidden="true" />
       </button>
     </div>
     <label v-if="tmdbId || tvdbId" class="probe-scope">

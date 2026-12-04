@@ -18,12 +18,12 @@
       <p class="episode-hint">Use season 0 for specials and OVAs.</p>
       <div class="episode-fields">
         <div class="field">
-          <label>Season</label>
-          <input type="number" v-model.number="season" min="0" />
+          <label :for="seasonInputId">Season</label>
+          <input :id="seasonInputId" type="number" v-model.number="season" min="0" />
         </div>
         <div class="field">
-          <label>Episode <span class="field-hint">(empty = season pack)</span></label>
-          <input type="number" v-model.number="episode" min="1" placeholder="—" />
+          <label :for="episodeInputId">Episode <span class="field-hint">(empty = season pack)</span></label>
+          <input :id="episodeInputId" type="number" v-model.number="episode" min="1" placeholder="—" />
         </div>
       </div>
     </div>
@@ -41,7 +41,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, useId } from 'vue'
 import { correctWatchedFile, type WatchedFile } from '../../api/cinegram'
 import type { TmdbSearchResult } from '../../composables/useTmdbSearch'
 import BaseModal from '../BaseModal.vue'
@@ -58,6 +58,9 @@ const emit = defineEmits<{
   corrected: []
   'batch-select': [result: TmdbSearchResult]
 }>()
+
+const seasonInputId = useId()
+const episodeInputId = useId()
 
 const step = ref<'search' | 'episode-select'>('search')
 const pendingTmdbId = ref(0)

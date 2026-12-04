@@ -23,6 +23,7 @@
         </button>
         <select
           v-if="otherTabs.length"
+          aria-label="More languages"
           class="glass-button other-languages"
           :class="{ active: otherTabs.some(tab => tab.key === activeTab) }"
           :value="otherTabs.some(tab => tab.key === activeTab) ? activeTab : ''"
@@ -33,17 +34,17 @@
         </select>
       </div>
       <div class="posters-grid">
-        <div v-for="path in visiblePosters" :key="path" @click="select(path)" class="poster-option" :style="{ borderColor: currentPoster === path ? 'var(--jellyfin-blue)' : 'transparent' }">
-          <img :src="'https://image.tmdb.org/t/p/w185' + path" loading="lazy" />
-          <div v-if="currentPoster === path" style="position: absolute; top: 4px; right: 4px; background: var(--jellyfin-blue); color: white; border-radius: 50%; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: bold;">✓</div>
-        </div>
+        <button v-for="(path, index) in visiblePosters" :key="path" type="button" @click="select(path)" class="poster-option" :aria-label="`Poster ${index + 1}`" :aria-pressed="currentPoster === path" :style="{ borderColor: currentPoster === path ? 'var(--jellyfin-blue)' : 'transparent' }">
+          <img :src="'https://image.tmdb.org/t/p/w185' + path" alt="" loading="lazy" />
+          <div v-if="currentPoster === path" style="position: absolute; top: 4px; right: 4px; background: var(--jellyfin-blue); color: white; border-radius: 50%; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center;"><Check :size="12" :stroke-width="3" aria-hidden="true" /></div>
+        </button>
       </div>
     </template>
 
     <div style="border-top: 1px solid rgba(255,255,255,0.08); padding-top: 1rem; display: flex; flex-direction: column; gap: 0.5rem;">
-      <label style="font-size: 0.85rem; color: #a1a1aa;">Or enter a poster URL manually:</label>
+      <label :for="manualUrlInputId" style="font-size: 0.85rem; color: #a1a1aa;">Or enter a poster URL manually:</label>
       <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
-        <input v-model="manualUrl" type="text" placeholder="https://... o /path.jpg" style="flex-grow: 1; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff;" />
+        <input :id="manualUrlInputId" v-model="manualUrl" type="text" placeholder="https://... o /path.jpg" style="flex-grow: 1; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #fff;" />
         <button @click="select(manualUrl)" class="glass-button primary">Apply</button>
       </div>
     </div>
@@ -55,7 +56,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, useId } from 'vue'
+import { Check } from 'lucide-vue-next'
 import { apiUrl } from '../../config'
 import type { TmdbPoster, TmdbPosters } from '../../api/cinegram'
 import BaseModal from '../BaseModal.vue'
@@ -81,6 +83,7 @@ const loading = ref(true)
 const posters = ref<TmdbPoster[]>([])
 const originalLanguage = ref<string | null>(null)
 const activeTab = ref(NO_LANGUAGE)
+const manualUrlInputId = useId()
 const manualUrl = ref(props.currentPoster || '')
 
 const languageNames = new Intl.DisplayNames(['en'], { type: 'language' })
@@ -159,6 +162,10 @@ onMounted(async () => {
 
 .poster-option {
   position: relative;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
   cursor: pointer;
   border-radius: 8px;
   overflow: hidden;
