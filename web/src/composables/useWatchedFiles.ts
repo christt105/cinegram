@@ -2,6 +2,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { apiUrl } from '../config'
 import { useNotifications } from './useNotifications'
 import { useSystemStatus } from './useSystemStatus'
+import { titlePath } from '../api/titles'
 import { listWatchedFiles, reidentifyWatchedFiles, type WatchedFile, type WatchedFileStatus } from '../api/cinegram'
 
 // "confirmed"/"corrected" are transient: the server hasn't picked them up and moved them yet,
@@ -116,8 +117,8 @@ export const confidenceExplanation = (row: WatchedFile) => {
 }
 
 /**
- * Finds the library page of the title a watched file was identified as: its Jellyfin page, where
- * a moved file lands, or else its Telegram page; null when the library has neither.
+ * Finds the title page of the title a watched file was identified as when Jellyfin or the Telegram
+ * catalogue has it; null when the library has neither.
  */
 export function libraryLinker(
   jellyfinItems: readonly any[] | undefined,
@@ -125,12 +126,12 @@ export function libraryLinker(
   telegramSeries: readonly any[] | undefined,
 ) {
   const pages = new Map<string, string>()
-  for (const t of telegramMovies || []) if (t.tmdb_id != null) pages.set(`movie:${t.tmdb_id}`, `/item/movies/${t.id}`)
-  for (const t of telegramSeries || []) if (t.tmdb_id != null) pages.set(`tv:${t.tmdb_id}`, `/item/series/${t.id}`)
+  for (const t of telegramMovies || []) if (t.tmdb_id != null) pages.set(`movie:${t.tmdb_id}`, titlePath('movie', t.tmdb_id))
+  for (const t of telegramSeries || []) if (t.tmdb_id != null) pages.set(`tv:${t.tmdb_id}`, titlePath('tv', t.tmdb_id))
   for (const j of jellyfinItems || []) {
     if (j.tmdbId == null) continue
-    const movie = j.type === 'movie'
-    pages.set(`${movie ? 'movie' : 'tv'}:${j.tmdbId}`, `/jellyfin/${movie ? 'movies' : 'series'}/${j.id}`)
+    const mediaType = j.type === 'movie' ? 'movie' : 'tv'
+    pages.set(`${mediaType}:${j.tmdbId}`, titlePath(mediaType, j.tmdbId))
   }
   return (row: { guess_tmdb_id?: number | null; guess_media_type?: string | null }) =>
     row.guess_tmdb_id != null && row.guess_media_type ? pages.get(`${row.guess_media_type}:${row.guess_tmdb_id}`) ?? null : null

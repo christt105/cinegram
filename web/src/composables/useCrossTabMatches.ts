@@ -1,5 +1,6 @@
 import { onBeforeUnmount, ref, watch, computed } from 'vue'
 import { normalizeText } from '../utils/normalize'
+import { titlePath } from '../api/titles'
 
 export type CatalogTab = 'movies' | 'series' | 'telegram'
 
@@ -55,17 +56,17 @@ export function useCrossTabMatches(sources: Sources) {
     if (tab === 'telegram') {
       return [
         ...(sources.telegramMovies() || []).map(m => ({
-          key: `tg-movie-${m.id}`, title: m.title, year: m.release_year ?? null, kind: 'Movie', to: `/item/movies/${m.id}`,
+          key: `tg-movie-${m.id}`, title: m.title, year: m.release_year ?? null, kind: 'Movie', to: m.tmdb_id != null ? titlePath('movie', m.tmdb_id) : `/item/movies/${m.id}`,
         })),
         ...(sources.telegramSeries() || []).map(s => ({
-          key: `tg-series-${s.id}`, title: s.manual_title, year: s.release_year ?? null, kind: 'Series', to: `/item/series/${s.id}`,
+          key: `tg-series-${s.id}`, title: s.manual_title, year: s.release_year ?? null, kind: 'Series', to: s.tmdb_id != null ? titlePath('tv', s.tmdb_id) : `/item/series/${s.id}`,
         })),
       ]
     }
     const wanted = tab === 'movies' ? 'movie' : 'series'
     return (sources.jellyfinItems() || [])
       .filter(item => item.type === wanted)
-      .map(item => ({ key: item.id, title: item.title, year: item.year ?? null, kind: null, to: `/jellyfin/${tab}/${item.id}` }))
+      .map(item => ({ key: item.id, title: item.title, year: item.year ?? null, kind: null, to: item.tmdbId != null ? titlePath(tab === 'movies' ? 'movie' : 'tv', item.tmdbId) : `/jellyfin/${tab}/${item.id}` }))
   }
 
   const groups = computed<CrossTabGroup[]>(() => {

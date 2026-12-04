@@ -186,3 +186,20 @@ export const findJellyfinItemByTmdbId = async (tmdbId: number, type: 'movie' | '
         return null;
     }
 };
+
+/** The TMDB id of a Jellyfin item, or null when it has none or Jellyfin cannot be reached. */
+export const fetchJellyfinTmdbId = async (id: string): Promise<number | null> => {
+    try {
+        const usersRes = await userApi.getUsers();
+        if (!usersRes.data || usersRes.data.length === 0) return null;
+        const adminUser = usersRes.data.find(u => u.Policy?.IsAdministrator) || usersRes.data[0];
+        const res = await fetch(`${serverUrl}/Users/${adminUser.Id}/Items/${id}?Fields=ProviderIds`);
+        if (!res.ok) return null;
+        const item = await res.json();
+        const tmdb = item?.ProviderIds?.Tmdb ? parseInt(item.ProviderIds.Tmdb) : NaN;
+        return Number.isFinite(tmdb) ? tmdb : null;
+    } catch (e) {
+        console.error("Error reading the TMDB id of a Jellyfin item:", e);
+        return null;
+    }
+};

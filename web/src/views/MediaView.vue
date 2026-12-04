@@ -152,6 +152,7 @@ import BaseModal from '../components/BaseModal.vue';
 import TmdbSearchPanel from '../components/tmdb/TmdbSearchPanel.vue';
 import type { TmdbSearchResult } from '../composables/useTmdbSearch';
 import { normalizeText } from '../utils/normalize';
+import { titlePath } from '../api/titles';
 import { useNotifications, viewInTransfers } from '../composables/useNotifications';
 import { useSystemStatus } from '../composables/useSystemStatus';
 import { useConfirm } from '../composables/useConfirm';
@@ -214,8 +215,8 @@ const activeError = computed(() => {
   }
 });
 
-const telegramPathOf = (type: 'movie' | 'series', id: number) =>
-  `/item/${type === 'movie' ? 'movies' : 'series'}/${id}`;
+const telegramPathOf = (type: 'movie' | 'series', tmdbId: number) =>
+  titlePath(type === 'movie' ? 'movie' : 'tv', tmdbId, 'telegram');
 
 // Upload tasks carry the Jellyfin id of the movie, series, season or episode they upload and, for
 // series, the TMDB id of the series, which is how a season or episode task finds its series card.
@@ -325,7 +326,7 @@ const allItems = computed(() => {
         totalSize: match ? totalSize(match.collections || []) : 0,
         backup: (backed ? 'backed_up' : 'none') as BackupState,
         upload,
-        telegramPath: backed ? telegramPathOf('movie', match.id) : undefined,
+        telegramPath: backed ? telegramPathOf('movie', item.tmdbId!) : undefined,
       };
     }
 
@@ -343,7 +344,7 @@ const allItems = computed(() => {
       episodesBacked: coverage?.episodes_backed,
       episodesTotal: coverage?.episodes_total,
       upload,
-      telegramPath: backup !== 'none' && match ? telegramPathOf('series', match.id) : undefined,
+      telegramPath: backup !== 'none' && match ? telegramPathOf('series', item.tmdbId!) : undefined,
     };
   });
 });

@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import MediaView from '../views/MediaView.vue'
 import SettingsView from '../views/SettingsView.vue'
 import QueueView from '../views/QueueView.vue'
+import { catalogTitleRedirect, jellyfinTitleRedirect } from './titleRedirects'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -29,16 +30,24 @@ const router = createRouter({
       props: { type: 'telegram' }
     },
     {
+      path: '/title/:mediaType(movie|tv)/:tmdbId(\\d+)',
+      name: 'title',
+      component: () => import('../views/TitleView.vue'),
+      props: true
+    },
+    {
       path: '/item/:type/:id',
       name: 'item-detail',
       component: () => import('../views/ItemDetailView.vue'),
-      props: true
+      props: true,
+      beforeEnter: catalogTitleRedirect
     },
     {
       path: '/jellyfin/:type/:id',
       name: 'jellyfin-detail',
       component: () => import('../views/JellyfinItemDetailView.vue'),
-      props: true
+      props: true,
+      beforeEnter: jellyfinTitleRedirect
     },
     {
       path: '/queue',
