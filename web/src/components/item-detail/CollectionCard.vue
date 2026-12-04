@@ -9,6 +9,7 @@
         <span v-if="collection.files && collection.files.length" class="files-chip label-caps">
           <span class="sr-only">Total size </span>{{ formatSize(collectionSize) }}
         </span>
+        <TransferChip :collection-id="collection.id" />
       </div>
       <span v-if="!seasonPack && collection.quality && collection.name" class="col-meta">Quality: {{ collection.quality }}</span>
       <span v-if="collection.audio_languages" class="col-meta">Audio: {{ collection.audio_languages }}</span>
@@ -70,6 +71,7 @@ import { formatDate, formatSize, shortPath, technicalSummary } from '../../utils
 import { useCollectionActions } from '../../composables/useCollectionActions'
 import type { TelegramCollection } from '../../api/cinegram'
 import { totalSize } from '../../utils/catalog'
+import TransferChip from './TransferChip.vue'
 
 const props = defineProps<{
   collection: TelegramCollection

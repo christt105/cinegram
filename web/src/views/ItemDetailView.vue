@@ -48,6 +48,7 @@
             v-for="season in series.seasons"
             :key="season.id"
             :series-id="id"
+            :series-title="series.manual_title"
             :season="season"
             :expanded="expandedSeasonIds.has(season.id)"
             :selecting-collection-id="selectingCollectionId"
@@ -142,6 +143,7 @@ import { ref, onMounted, watch } from 'vue'
 import { fetchMetadataVocabulary, type MetadataVocabulary, type TelegramCollection } from '../api/cinegram'
 import { useCatalogItem } from '../composables/useCatalogItem'
 import { useFileSelection } from '../composables/useFileSelection'
+import { provideDownloadActivity } from '../composables/useDownloadActivity'
 import ItemHero from '../components/item-detail/ItemHero.vue'
 import CollectionCard from '../components/item-detail/CollectionCard.vue'
 import SeasonSection from '../components/item-detail/SeasonSection.vue'
@@ -159,6 +161,8 @@ const props = defineProps<{
   type: string
   id: string
 }>()
+
+provideDownloadActivity()
 
 const {
   item,

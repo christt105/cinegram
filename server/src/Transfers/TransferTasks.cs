@@ -37,25 +37,12 @@ public class TransferTasks(IDbContextFactory<CinegramDb> dbFactory, TransferCanc
 
     public TransferSignal Uploads { get; } = new();
 
-    public sealed record DownloadTaskOut(
-        int Id, int CollectionId, string? NameSuffix, string Status, int Progress, string? ErrorMessage,
-        DateTime CreatedAt, DateTime? CompletedAt);
-
     public sealed record UploadRequest(
         string JellyfinId, int? TmdbId, string MediaType, string Path, string Title, int? Year);
 
     public enum EnqueueError { None, SeriesNotFound, SeasonNotFound, EpisodeNotFound }
 
     public sealed record EnqueueOutcome(int Count, EnqueueError Error = EnqueueError.None);
-
-    public async Task<List<DownloadTaskOut>> ListDownloadsAsync(CancellationToken ct = default)
-    {
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        return await db.DownloadTasks.OrderBy(t => t.Id)
-            .Select(t => new DownloadTaskOut(
-                t.Id, t.CollectionId, t.NameSuffix, t.Status, t.Progress, t.ErrorMessage, t.CreatedAt, t.CompletedAt))
-            .ToListAsync(ct);
-    }
 
     public async Task<List<UploadTask>> ListUploadsAsync(CancellationToken ct = default)
     {
@@ -485,7 +472,7 @@ public class TransferTasks(IDbContextFactory<CinegramDb> dbFactory, TransferCanc
         job.Overview = series.Overview;
     }
 
-    private static string QueueTitle(Collection collection)
+    internal static string QueueTitle(Collection collection)
     {
         var title = collection.Name ?? "Unknown";
         if (collection.MovieId is not null)
@@ -509,7 +496,7 @@ public class TransferTasks(IDbContextFactory<CinegramDb> dbFactory, TransferCanc
     /// What tells two downloads of the same title apart: the collection's name, plus its quality when
     /// the name does not already say it. Null when the name is the title itself.
     /// </summary>
-    private static string? QueueVersion(Collection collection, string title)
+    internal static string? QueueVersion(Collection collection, string title)
     {
         var name = string.IsNullOrWhiteSpace(collection.Name) || collection.Name == title ? null : collection.Name;
         var quality = string.IsNullOrWhiteSpace(collection.Quality) ||

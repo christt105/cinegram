@@ -22,11 +22,11 @@ public static class TransferEndpoints
 
     public static void Map(IEndpointRouteBuilder app)
     {
-        app.MapGet("/tasks/downloads", async (TransferTasks tasks, CancellationToken ct) =>
-            Json(await tasks.ListDownloadsAsync(ct)));
+        app.MapGet("/tasks/downloads", async (TransferListing listing, CancellationToken ct) =>
+            Json(await listing.DownloadHistoryAsync(ct)));
 
-        app.MapGet("/tasks/uploads", async (TransferTasks tasks, CancellationToken ct) =>
-            Json(await tasks.ListUploadsAsync(ct)));
+        app.MapGet("/tasks/uploads", async (TransferListing listing, CancellationToken ct) =>
+            Json(await listing.UploadHistoryAsync(ct)));
 
         app.MapDelete("/tasks/completed", async (TransferTasks tasks, CancellationToken ct) =>
         {
@@ -70,8 +70,8 @@ public static class TransferEndpoints
                 return Enqueued(outcome, _ => "Enqueued episode");
             });
 
-        app.MapGet("/downloads/queue", async (TransferTasks tasks, CancellationToken ct) =>
-            Json(await tasks.DownloadQueueAsync(ct)));
+        app.MapGet("/downloads/queue", async (TransferListing listing, CancellationToken ct) =>
+            Json(await listing.DownloadQueueAsync(ct)));
 
         app.MapDelete("/downloads/{taskId:int}", async (int taskId, TransferTasks tasks, CancellationToken ct) =>
             await tasks.DeleteDownloadAsync(taskId, ct) ? Status("ok") : Error(404, "Task not found"));
@@ -89,8 +89,8 @@ public static class TransferEndpoints
             return queued ? Status("ok") : Status("ignored", "Already in upload queue");
         });
 
-        app.MapGet("/uploads/queue", async (TransferTasks tasks, CancellationToken ct) =>
-            Json(await tasks.UploadQueueAsync(ct)));
+        app.MapGet("/uploads/queue", async (TransferListing listing, CancellationToken ct) =>
+            Json(await listing.UploadQueueAsync(ct)));
 
         app.MapDelete("/uploads/{taskId:int}", async (int taskId, TransferTasks tasks, CancellationToken ct) =>
             await tasks.DeleteUploadAsync(taskId, ct) ? Status("ok") : Error(404, "Task not found"));

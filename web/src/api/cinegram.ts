@@ -97,7 +97,7 @@ export interface QueuedUpload {
   status: string;
 }
 
-export async function fetchUploadQueue(): Promise<QueuedUpload[]> {
+export async function fetchUploadQueue(): Promise<UploadTaskRow[]> {
   const res = await fetch(`${apiUrl}/uploads/queue`);
   if (!res.ok) throw new Error(`Upload queue unavailable (${res.status})`);
   return res.json();
@@ -323,5 +323,89 @@ export interface StatusReport {
 export async function fetchStatus(): Promise<StatusReport> {
   const res = await fetch(`${apiUrl}/status`);
   if (!res.ok) throw new Error(`Status failed (${res.status})`);
+  return res.json();
+}
+
+/** A download task as `/downloads/queue` and `/tasks/downloads` list it. */
+export interface DownloadTaskRow {
+  id: number;
+  collection_id: number;
+  name_suffix: string | null;
+  title: string;
+  version: string | null;
+  status: string;
+  progress: number;
+  error_message: string | null;
+  created_at: string;
+  completed_at: string | null;
+  size_bytes: number | null;
+  /** 1 for the next download to run among pending and downloading ones; null otherwise. */
+  queue_position: number | null;
+  media_type: 'movie' | 'episode' | 'season' | null;
+  movie_id: number | null;
+  series_id: number | null;
+  season_number: number | null;
+  episode_number: number | null;
+}
+
+/** An upload task as `/uploads/queue` and `/tasks/uploads` list it. */
+export interface UploadTaskRow extends QueuedUpload {
+  path: string;
+  title: string;
+  year: number | null;
+  progress: number;
+  error_message: string | null;
+  created_at: string;
+  completed_at: string | null;
+  size_bytes: number | null;
+  queue_position: number | null;
+  /** The Jellyfin item to open: the series for a season or episode when the server could tell. */
+  jellyfin_link_id: string;
+  series_title: string | null;
+}
+
+async function getJson<T>(path: string, what: string): Promise<T> {
+  const res = await fetch(`${apiUrl}${path}`);
+  if (!res.ok) throw new Error(`${what} unavailable (${res.status})`);
+  return res.json();
+}
+
+export const fetchDownloadQueue = () => getJson<DownloadTaskRow[]>('/downloads/queue', 'Download queue');
+export const fetchDownloadHistory = () => getJson<DownloadTaskRow[]>('/tasks/downloads', 'Download history');
+export const fetchUploadHistory = () => getJson<UploadTaskRow[]>('/tasks/uploads', 'Upload history');
+
+export interface ClearedTasks {
+  cleared_downloads: number;
+  cleared_uploads: number;
+}
+
+/** Deletes every completed download and upload task; failed ones stay. */
+export async function clearCompletedTasks(): Promise<ClearedTasks> {
+  const res = await fetch(`${apiUrl}/tasks/completed`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(`Clearing completed tasks failed (${res.status})`);
+  return res.json();
+}
+
+export type TransferDirection = 'download' | 'upload';
+
+/** Cancels (deletes) a task, stopping it if it is running. */
+export async function cancelTransfer(direction: TransferDirection, id: number): Promise<void> {
+  const res = await fetch(`${apiUrl}/${direction}s/${id}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(`Cancel failed (${res.status})`);
+}
+
+export async function retryTransfer(direction: TransferDirection, id: number): Promise<void> {
+  const res = await fetch(`${apiUrl}/${direction}s/${id}/retry`, { method: 'POST' });
+  if (!res.ok) throw new Error(`Retry failed (${res.status})`);
+}
+
+export interface EnqueueResult {
+  status: 'ok' | 'ignored';
+  message?: string;
+}
+
+export async function enqueueSeasonDownload(seriesId: number | string, seasonNumber: number): Promise<EnqueueResult> {
+  const res = await fetch(`${apiUrl}/downloads/enqueue/series/${seriesId}/season/${seasonNumber}`, { method: 'POST' });
+  if (!res.ok) throw new Error(`Enqueue failed (${res.status})`);
   return res.json();
 }
