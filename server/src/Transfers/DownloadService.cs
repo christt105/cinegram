@@ -151,6 +151,7 @@ public class DownloadService
                 {
                     attempt++;
                     long lastBytes = 0;
+                    var progressLock = new object();
                     try
                     {
                         doc ??= await ResolveThroughBotAsync(file.MessageId);
@@ -158,19 +159,23 @@ public class DownloadService
                         void OnProgress(long transmitted, long size)
                         {
                             ct.ThrowIfCancellationRequested();
-                            var delta = transmitted - lastBytes;
-                            lastBytes = transmitted;
-                            var done = Interlocked.Add(ref totalDownloaded, delta);
-                            _live.ReportBytes(task.TaskId, done);
-
-                            var nowTicks = DateTime.UtcNow.Ticks;
-                            var elapsedSeconds = (nowTicks - lastReportedTime) / (double)TimeSpan.TicksPerSecond;
-
-                            if (elapsedSeconds >= 3 || totalDownloaded == totalSize)
+                            lock (progressLock)
                             {
-                                lastReportedTime = nowTicks;
-                                var percent = (int)(totalDownloaded * 100 / totalSize);
-                                _ = _tasks.ReportDownloadProgressAsync(task.TaskId, percent);
+                                if (transmitted <= lastBytes) return;
+                                var delta = transmitted - lastBytes;
+                                lastBytes = transmitted;
+                                var done = Interlocked.Add(ref totalDownloaded, delta);
+                                _live.ReportBytes(task.TaskId, done);
+
+                                var nowTicks = DateTime.UtcNow.Ticks;
+                                var elapsedSeconds = (nowTicks - lastReportedTime) / (double)TimeSpan.TicksPerSecond;
+
+                                if (elapsedSeconds >= 3 || done == totalSize)
+                                {
+                                    lastReportedTime = nowTicks;
+                                    var percent = (int)(done * 100 / totalSize);
+                                    _ = _tasks.ReportDownloadProgressAsync(task.TaskId, percent);
+                                }
                             }
                         }
 
@@ -190,7 +195,13 @@ public class DownloadService
                     catch (Exception ex) when (!ct.IsCancellationRequested)
                     {
                         Log.Error($"[Downloader] Attempt {attempt}/{maxRetries} failed to download {file.Filename}: {ex.Message}");
-                        Interlocked.Add(ref totalDownloaded, -lastBytes);
+                        long afterRollback;
+                        lock (progressLock)
+                        {
+                            afterRollback = Interlocked.Add(ref totalDownloaded, -lastBytes);
+                            lastBytes = 0;
+                        }
+                        _live.ResetBytes(task.TaskId, afterRollback);
 
                         if (attempt >= maxRetries) throw;
 

@@ -22,10 +22,19 @@ public sealed class DownloadLiveTracker
 
     public void SetPart(int taskId, int part) => With(taskId, e => e.Part = part);
 
+    /// <summary>Records the bytes done so far; a total below the last one is a late report and is ignored.</summary>
     public void ReportBytes(int taskId, long bytesDone) => With(taskId, e =>
     {
+        if (bytesDone < e.BytesDone) return;
         e.BytesDone = bytesDone;
         e.Speed.Add(_clockMs(), bytesDone);
+    });
+
+    /// <summary>Sets the bytes done after a failed attempt gave some back, and forgets the speed measured before.</summary>
+    public void ResetBytes(int taskId, long bytesDone) => With(taskId, e =>
+    {
+        e.BytesDone = bytesDone;
+        e.Speed = new SpeedEstimator();
     });
 
     public void SetExtracting(int taskId) => With(taskId, e =>
@@ -69,6 +78,6 @@ public sealed class DownloadLiveTracker
         public long BytesDone;
         public long BytesTotal;
         public int ExtractPercent;
-        public SpeedEstimator Speed { get; } = new();
+        public SpeedEstimator Speed = new();
     }
 }

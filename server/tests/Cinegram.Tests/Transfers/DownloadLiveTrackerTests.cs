@@ -83,4 +83,46 @@ public class DownloadLiveTrackerTests
         Assert.Null(_tracker.Get(1));
         Assert.Equal(3, _tracker.Get(2)!.PartCount);
     }
+
+    [Fact]
+    public void ReportBytes_IgnoresATotalBelowTheLastOne()
+    {
+        _tracker.Begin(1, 1, 10_000);
+        _now = 0;
+        _tracker.ReportBytes(1, 1_000);
+        _now = 2_000;
+        _tracker.ReportBytes(1, 3_000);
+        _now = 2_600;
+        _tracker.ReportBytes(1, 2_500);
+
+        var state = _tracker.Get(1)!;
+        Assert.Equal(3_000, state.BytesDone);
+        Assert.Equal(1_000, state.BytesPerSecond);
+    }
+
+    [Fact]
+    public void ReportBytes_ToleratesConcurrentOutOfOrderReports()
+    {
+        _tracker.Begin(1, 1, 1_000_000);
+
+        Parallel.For(1, 1_001, i => _tracker.ReportBytes(1, i * 1_000L));
+
+        Assert.Equal(1_000_000, _tracker.Get(1)!.BytesDone);
+    }
+
+    [Fact]
+    public void ResetBytes_LowersTheTotalAndForgetsTheOldSpeed()
+    {
+        _tracker.Begin(1, 1, 10_000);
+        _now = 0;
+        _tracker.ReportBytes(1, 1_000);
+        _now = 2_000;
+        _tracker.ReportBytes(1, 5_000);
+
+        _tracker.ResetBytes(1, 2_000);
+
+        var state = _tracker.Get(1)!;
+        Assert.Equal(2_000, state.BytesDone);
+        Assert.Equal(0, state.BytesPerSecond);
+    }
 }
