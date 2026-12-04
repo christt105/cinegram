@@ -1,5 +1,7 @@
 import { ref, computed, type Ref } from 'vue'
 import { apiUrl } from '../config'
+import { useNotifications } from './useNotifications'
+import { useConfirm } from './useConfirm'
 import type { CatalogMovie, CatalogSeries, TelegramCollection } from '../api/cinegram'
 
 /** Selecting files inside one collection of a title, and the batch actions on that selection. */
@@ -8,6 +10,8 @@ export function useFileSelection(
   series: Ref<CatalogSeries | null>,
   onChanged: () => void
 ) {
+  const notify = useNotifications()
+  const ask = useConfirm()
   const selectingCollectionId = ref<number | null>(null)
   const selectedFileIds = ref<number[]>([])
 
@@ -54,7 +58,7 @@ export function useFileSelection(
 
   const deleteSelectedFiles = async () => {
     if (!selectedFileIds.value.length) return
-    if (!confirm(`Delete ${selectedFileIds.value.length} file(s)? Empty collections will be removed automatically.`)) return
+    if (!(await ask({ title: 'Delete files', message: `Delete ${selectedFileIds.value.length} file(s)? Empty collections will be removed automatically.`, confirmLabel: 'Delete', danger: true }))) return
     try {
       const res = await fetch(`${apiUrl}/files/batch-delete`, {
         method: 'POST',
@@ -65,10 +69,10 @@ export function useFileSelection(
         cancelSelection()
         onChanged()
       } else {
-        alert('Error deleting files.')
+        notify.error('Error deleting files.')
       }
     } catch {
-      alert('Connection error.')
+      notify.error('Connection error.')
     }
   }
 
@@ -86,9 +90,9 @@ export function useFileSelection(
         onChanged()
         return true
       }
-      alert('Error moving files.')
+      notify.error('Error moving files.')
     } catch {
-      alert('Connection error.')
+      notify.error('Connection error.')
     }
     return false
   }
@@ -108,7 +112,7 @@ export function useFileSelection(
         })
       })
       if (!createRes.ok) {
-        alert('Error creating collection.')
+        notify.error('Error creating collection.')
         return false
       }
       const newCol = await createRes.json()
@@ -118,9 +122,9 @@ export function useFileSelection(
         onChanged()
         return true
       }
-      alert('Error moving files to new collection.')
+      notify.error('Error moving files to new collection.')
     } catch {
-      alert('Connection error.')
+      notify.error('Connection error.')
     }
     return false
   }

@@ -1,8 +1,10 @@
 <template>
   <div class="settings-container" style="max-width: 1000px; margin: 0 auto; padding: 2rem;">
-    <h1>System Settings</h1>
+    <h1>System</h1>
     
     <div class="settings-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem; margin-top: 1.5rem;">
+      <SystemHealthCard />
+
       <!-- Connection Status Card -->
       <div class="glass-panel settings-card" style="padding: 1.5rem; display: flex; flex-direction: column; gap: 1rem;">
         <h2>Connection Status</h2>
@@ -12,16 +14,13 @@
         </div>
         <div class="status-item" style="display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 0.5rem;">
           <span class="label" style="color: var(--text-secondary);">Jellyfin Auth:</span>
-          <span class="value success-text" v-if="jellyfinItems && jellyfinItems.length > 0" style="color: #4ade80; font-weight: 600;">Authenticated</span>
-          <span class="value error-text" v-else style="color: #f87171; font-weight: 600;">Disconnected / Missing Token</span>
+          <span class="value" :class="jellyfinAuth.className">{{ jellyfinAuth.label }}</span>
         </div>
         <div class="status-item" style="display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 0.5rem;">
           <span class="label" style="color: var(--text-secondary);">API URL:</span>
           <span class="value" style="font-family: monospace;">{{ apiUrl }}</span>
         </div>
       </div>
-      
-      <SystemHealthCard />
 
       <!-- Library Statistics Card -->
       <div class="glass-panel settings-card" style="padding: 1.5rem; display: flex; flex-direction: column; gap: 1rem;">
@@ -46,7 +45,7 @@
         <h2>About</h2>
         <div class="status-item" style="display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 0.5rem;">
           <span class="label" style="color: var(--text-secondary);">Version:</span>
-          <span class="value" style="font-family: monospace;">v{{ appVersion }}</span>
+          <span class="value" style="font-family: monospace;">{{ appVersion }}</span>
         </div>
         <p style="color: var(--text-secondary); font-size: 0.95rem; margin: 0;">
           Cinegram is open source. Report issues or contribute on GitHub.
@@ -157,6 +156,23 @@ const props = defineProps<{
 }>();
 
 import { apiUrl, jellyfinProxyUrl, appVersion } from '../config';
+import { useNotifications } from '../composables/useNotifications';
+import { useConfirm } from '../composables/useConfirm';
+import { useSystemStatus } from '../composables/useSystemStatus';
+
+const notify = useNotifications();
+const ask = useConfirm();
+const { status, refresh: refreshStatus } = useSystemStatus();
+
+const jellyfinAuth = computed(() => {
+  const jellyfin = status.value?.jellyfin;
+  if (!jellyfin) return { label: 'Checking…', className: '' };
+  if (!jellyfin.configured) return { label: 'Missing URL or token', className: 'error-text' };
+  if (!jellyfin.reachable) return { label: 'Unreachable', className: 'warning-text' };
+  return jellyfin.authenticated
+    ? { label: 'Authenticated', className: 'success-text' }
+    : { label: 'Token rejected', className: 'error-text' };
+});
 
 const jellyfinUrl = ref<string | null>(null);
 
@@ -232,16 +248,17 @@ const selectTMDBResult = async (result: TmdbSearchResult) => {
       body: JSON.stringify({ tmdb_id: result.id, media_type: result.media_type })
     });
     if (res.ok) {
-      alert(`Collection successfully linked to "${result.title}" (${result.year})`);
+      notify.success(`Collection successfully linked to "${result.title}" (${result.year})`);
       searchModalOpen.value = false;
       fetchOrphans();
+      refreshStatus();
     } else {
       const txt = await res.text();
-      alert("Error identifying: " + txt);
+      notify.error("Error identifying: " + txt);
     }
   } catch (err) {
     console.error(err);
-    alert("Connection error.");
+    notify.error("Connection error.");
   } finally {
     identifying.value = false;
   }
@@ -253,7 +270,7 @@ const identifyBatch = async () => {
   if (!tmdbIdStr) return;
   const tmdbId = intVal(tmdbIdStr.trim());
   if (isNaN(tmdbId)) {
-    alert("The TMDB ID must be a valid number.");
+    notify.error("The TMDB ID must be a valid number.");
     return;
   }
   
@@ -267,20 +284,21 @@ const identifyBatch = async () => {
       })
     });
     if (res.ok) {
-      alert("Batch identification completed successfully.");
+      notify.success("Batch identification completed successfully.");
       fetchOrphans();
+      refreshStatus();
     } else {
-      alert("Error processing batch.");
+      notify.error("Error processing batch.");
     }
   } catch (err) {
     console.error(err);
-    alert("Connection error.");
+    notify.error("Connection error.");
   }
 };
 
 const deleteBatch = async () => {
   if (selectedOrphanIds.value.length === 0) return;
-  if (!confirm(`Are you sure you want to delete the ${selectedOrphanIds.value.length} selected collections at once? This action is permanent.`)) return;
+  if (!(await ask({ title: 'Delete collections', message: `Are you sure you want to delete the ${selectedOrphanIds.value.length} selected collections at once? This action is permanent.`, confirmLabel: 'Delete', danger: true }))) return;
   
   try {
     const res = await fetch(`${apiUrl}/maintenance/delete-batch`, {
@@ -291,14 +309,15 @@ const deleteBatch = async () => {
       })
     });
     if (res.ok) {
-      alert("Batch deletion completed.");
+      notify.success("Batch deletion completed.");
       fetchOrphans();
+      refreshStatus();
     } else {
-      alert("Error deleting batch.");
+      notify.error("Error deleting batch.");
     }
   } catch (err) {
     console.error(err);
-    alert("Connection error.");
+    notify.error("Connection error.");
   }
 };
 
@@ -307,16 +326,17 @@ const intVal = (val: string) => {
 };
 
 const deleteOrphan = async (colId: number) => {
-  if (!confirm("Are you sure you want to delete this orphaned collection from the database? Its file references will also be removed.")) return;
+  if (!(await ask({ title: 'Delete collection', message: 'Are you sure you want to delete this orphaned collection from the database? Its file references will also be removed.', confirmLabel: 'Delete', danger: true }))) return;
   try {
     const res = await fetch(`${apiUrl}/collections/${colId}`, {
       method: "DELETE"
     });
     if (res.ok) {
-      alert("Orphaned collection deleted.");
+      notify.success("Orphaned collection deleted.");
       fetchOrphans();
+      refreshStatus();
     } else {
-      alert("Error deleting.");
+      notify.error("Error deleting.");
     }
   } catch (err) {
     console.error(err);

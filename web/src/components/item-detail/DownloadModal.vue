@@ -23,6 +23,11 @@ import { apiUrl } from '../../config'
 import { collectionLabel } from '../../utils/format'
 import BaseModal from '../BaseModal.vue'
 import type { TelegramCollection } from '../../api/cinegram'
+import { useNotifications, viewInTransfers } from '../../composables/useNotifications'
+import { useSystemStatus } from '../../composables/useSystemStatus'
+
+const notify = useNotifications()
+const { refresh: refreshStatus } = useSystemStatus()
 
 const props = defineProps<{ collection: TelegramCollection }>()
 const emit = defineEmits<{ close: [] }>()
@@ -41,14 +46,16 @@ const confirmDownload = async () => {
     })
     if (res.ok) {
       const data = await res.json()
-      alert(data.status === 'ignored' ? data.message : 'Download added to queue.')
+      if (data.status === 'ignored') notify.info(data.message, viewInTransfers)
+      else notify.success('Download added to queue.', viewInTransfers)
+      refreshStatus()
       emit('close')
     } else {
-      alert("Error adding download.")
+      notify.error("Error adding download.")
     }
   } catch (err) {
     console.error(err)
-    alert("Connection error.")
+    notify.error("Connection error.")
   } finally {
     loading.value = false
   }

@@ -264,3 +264,31 @@ export async function fetchHealth(): Promise<HealthReport> {
   if (!res.ok && res.status !== 503) throw new Error(`Health check failed (${res.status})`);
   return res.json();
 }
+
+export interface QueueCounts {
+  running: number;
+  queued: number;
+  failed: number;
+}
+
+export interface JellyfinConnection {
+  configured: boolean;
+  reachable: boolean;
+  authenticated: boolean;
+  error: string | null;
+}
+
+export interface StatusReport {
+  watched_pending: number;
+  downloads: QueueCounts;
+  uploads: QueueCounts;
+  orphans: number;
+  jellyfin: JellyfinConnection;
+}
+
+/** The navigation's counters and a Jellyfin check the server caches for 30 seconds. */
+export async function fetchStatus(): Promise<StatusReport> {
+  const res = await fetch(`${apiUrl}/status`);
+  if (!res.ok) throw new Error(`Status failed (${res.status})`);
+  return res.json();
+}

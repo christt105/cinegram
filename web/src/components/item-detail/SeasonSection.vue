@@ -75,6 +75,11 @@ import { apiUrl } from '../../config'
 import CollectionCard from './CollectionCard.vue'
 import EpisodeCard from './EpisodeCard.vue'
 import type { CatalogEpisode, CatalogSeason, TelegramCollection } from '../../api/cinegram'
+import { useNotifications, viewInTransfers } from '../../composables/useNotifications'
+import { useSystemStatus } from '../../composables/useSystemStatus'
+
+const notify = useNotifications()
+const { refresh: refreshStatus } = useSystemStatus()
 
 const props = defineProps<{
   seriesId: string
@@ -113,7 +118,7 @@ const toggleLocalMetadata = async () => {
   } catch (err) {
     console.error(err)
     season.local_metadata = previous
-    alert("Error updating season.")
+    notify.error("Error updating season.")
   }
 }
 
@@ -130,7 +135,7 @@ const updateEpisodeTitle = async (ep: CatalogEpisode, newTitle: string) => {
   } catch (err) {
     console.error(err)
     ep.title = previous
-    alert("Error updating episode title.")
+    notify.error("Error updating episode title.")
   }
 }
 
@@ -141,14 +146,14 @@ const sendSeasonPreview = async () => {
   try {
     const res = await fetch(`${apiUrl}/preview/series/${props.seriesId}/season/${props.season.season_number}`, { method: 'POST' })
     if (res.ok) {
-      alert('✅ Season preview sent to Telegram!')
+      notify.success('Season preview sent to Telegram!')
     } else {
       const err = await res.text()
-      alert('❌ Error sending season preview: ' + err)
+      notify.error('Error sending season preview: ' + err)
     }
   } catch (err) {
     console.error(err)
-    alert('❌ Connection error.')
+    notify.error('Connection error.')
   } finally {
     sendingPreview.value = false
   }
@@ -158,9 +163,10 @@ const downloadSeason = async () => {
   try {
     const res = await fetch(`${apiUrl}/downloads/enqueue/series/${props.seriesId}/season/${props.season.season_number}`, { method: 'POST' })
     if (res.ok) {
-      alert("Full season added to queue.")
+      notify.success("Full season added to queue.", viewInTransfers)
+      refreshStatus()
     } else {
-      alert("Error downloading season.")
+      notify.error("Error downloading season.")
     }
   } catch (err) {
     console.error(err)

@@ -1,5 +1,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { apiUrl } from '../config'
+import { useNotifications } from './useNotifications'
+import { useSystemStatus } from './useSystemStatus'
 import { listWatchedFiles, reidentifyWatchedFiles, type WatchedFile, type WatchedFileStatus } from '../api/cinegram'
 
 // "confirmed"/"corrected" are transient: the server hasn't picked them up and moved them yet,
@@ -8,6 +10,8 @@ const PENDING_STATUSES: WatchedFileStatus[] = ['pending', 'notified', 'confirmed
 
 /** Files seen in the downloads folder, polled every 5 s while the view is mounted. */
 export function useWatchedFiles() {
+  const notify = useNotifications()
+  const { refresh: refreshStatus } = useSystemStatus()
   const files = ref<WatchedFile[]>([])
   const isLoading = ref(false)
   const isReidentifying = ref(false)
@@ -33,9 +37,10 @@ export function useWatchedFiles() {
     try {
       await reidentifyWatchedFiles()
       await fetchFiles()
+      refreshStatus()
     } catch (error) {
       console.error('Error re-identifying watched files:', error)
-      alert('Failed to re-identify watched files.')
+      notify.error('Failed to re-identify watched files.')
     } finally {
       isReidentifying.value = false
     }
@@ -47,9 +52,10 @@ export function useWatchedFiles() {
       const res = await fetch(`${apiUrl}/watch/rescan`, { method: 'POST' })
       if (!res.ok) throw new Error(res.statusText)
       await fetchFiles()
+      refreshStatus()
     } catch (error) {
       console.error('Error scanning the downloads folder:', error)
-      alert('Failed to scan the downloads folder.')
+      notify.error('Failed to scan the downloads folder.')
     } finally {
       isRescanning.value = false
     }

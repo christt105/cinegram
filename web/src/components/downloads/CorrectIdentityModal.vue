@@ -46,6 +46,9 @@ import { correctWatchedFile, type WatchedFile } from '../../api/cinegram'
 import type { TmdbSearchResult } from '../../composables/useTmdbSearch'
 import BaseModal from '../BaseModal.vue'
 import TmdbSearchPanel from '../tmdb/TmdbSearchPanel.vue'
+import { useNotifications } from '../../composables/useNotifications'
+
+const notify = useNotifications()
 
 /** With a target row it corrects that file; without one it hands the picked title back for the selection. */
 const props = defineProps<{
@@ -93,7 +96,7 @@ const applyCorrection = async () => {
     emit('corrected')
   } catch (err) {
     console.error(err)
-    alert(`Failed to correct ${row.filename}.`)
+    notify.error(`Failed to correct ${row.filename}.`)
   } finally {
     saving.value = false
   }

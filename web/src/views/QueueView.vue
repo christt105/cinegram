@@ -11,25 +11,35 @@
       </button>
     </div>
 
+    <div v-if="queuesStopped" class="queue-banner" :class="`tone-${queueHealth.tone}`">
+      <TriangleAlert :size="18" aria-hidden="true" />
+      <span>{{ queuesStopped }}</span>
+      <router-link :to="{ path: '/system', hash: '#health' }" class="queue-banner-link">See system health</router-link>
+    </div>
+
     <div class="stats-bento">
       <div class="stat-card glass-panel">
-        <span class="stat-label label-caps">Active Uploads</span>
-        <span class="stat-value" style="color: var(--primary);">{{ uploads.length }}</span>
+        <span class="stat-label label-caps">Running</span>
+        <span class="stat-value" style="color: var(--primary);">{{ counts.running }}</span>
+        <span class="stat-split">{{ split('running') }}</span>
       </div>
       <div class="stat-card glass-panel">
-        <span class="stat-label label-caps">Active Downloads</span>
-        <span class="stat-value" style="color: var(--secondary);">{{ downloads.length }}</span>
+        <span class="stat-label label-caps">Queued</span>
+        <span class="stat-value" style="color: var(--secondary);">{{ counts.queued }}</span>
+        <span class="stat-split">{{ split('queued') }}</span>
       </div>
       <div class="stat-card glass-panel">
         <span class="stat-label label-caps">Failed</span>
-        <span class="stat-value" style="color: var(--error);">{{ failedCount }}</span>
+        <span class="stat-value" style="color: var(--error);">{{ counts.failed }}</span>
+        <span class="stat-split">{{ split('failed') }}</span>
       </div>
       <div class="stat-card glass-panel">
-        <span class="stat-label label-caps">System Status</span>
+        <span class="stat-label label-caps">Queue Health</span>
         <span class="stat-status">
-          <span class="status-dot"></span>
-          {{ isLoading ? 'Syncing' : 'Stable' }}
+          <span class="status-dot" :class="`tone-${queueHealth.tone}`" aria-hidden="true"></span>
+          {{ queueHealth.label }}
         </span>
+        <span class="stat-split">{{ queueHealth.detail }}</span>
       </div>
     </div>
 
@@ -107,7 +117,10 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { RefreshCw, X } from 'lucide-vue-next';
+import { RefreshCw, X, TriangleAlert } from 'lucide-vue-next';
+import { useConfirm } from '../composables/useConfirm';
+import { useSystemStatus } from '../composables/useSystemStatus';
+import type { LoopState } from '../api/cinegram';
 
 interface UploadTask {
   id: number;
@@ -133,10 +146,46 @@ interface DownloadTask {
 const uploads = ref<UploadTask[]>([]);
 const downloads = ref<DownloadTask[]>([]);
 const isLoading = ref(false);
-const failedCount = computed(() =>
-  uploads.value.filter(t => t.status === 'failed').length +
-  downloads.value.filter(t => t.status === 'failed').length
-);
+const ask = useConfirm();
+const { health, healthError, queuesStopped, refresh: refreshStatus } = useSystemStatus();
+
+type Bucket = 'running' | 'queued' | 'failed';
+const bucketOf = (status: string): Bucket | null =>
+  status === 'pending' ? 'queued'
+    : status === 'downloading' || status === 'uploading' ? 'running'
+    : status === 'failed' ? 'failed'
+    : null;
+const countBy = (tasks: { status: string }[], bucket: Bucket) => tasks.filter(t => bucketOf(t.status) === bucket).length;
+
+const counts = computed(() => ({
+  running: countBy(downloads.value, 'running') + countBy(uploads.value, 'running'),
+  queued: countBy(downloads.value, 'queued') + countBy(uploads.value, 'queued'),
+  failed: countBy(downloads.value, 'failed') + countBy(uploads.value, 'failed'),
+}));
+const split = (bucket: Bucket) => `${countBy(downloads.value, bucket)} down, ${countBy(uploads.value, bucket)} up`;
+
+const loopWords: Record<LoopState, string> = {
+  waiting: 'waiting',
+  running: 'running',
+  done: 'done',
+  skipped: 'not started',
+  stopped: 'stopped',
+  crashed: 'crashed',
+};
+
+const queueHealth = computed<{ tone: 'good' | 'warn' | 'bad' | 'muted'; label: string; detail: string }>(() => {
+  if (healthError.value) return { tone: 'bad', label: 'Unknown', detail: healthError.value };
+  const report = health.value;
+  if (!report) return { tone: 'muted', label: 'Checking…', detail: '' };
+  if (report.bot.state === 'disabled') return { tone: 'warn', label: 'Stopped', detail: 'The bot is disabled' };
+  if (report.bot.state === 'failed') return { tone: 'bad', label: 'Stopped', detail: 'The bot failed to start' };
+  const loops = ['Downloader', 'Uploader'].map(name => report.loops.find(l => l.name === name));
+  const [down, up] = loops;
+  const detail = `Downloads ${down ? loopWords[down.state] : 'missing'}, uploads ${up ? loopWords[up.state] : 'missing'}`;
+  if (loops.some(l => !l || l.state === 'crashed' || l.state === 'stopped')) return { tone: 'bad', label: 'Stopped', detail };
+  if (loops.every(l => l!.state === 'running')) return { tone: 'good', label: 'Running', detail };
+  return { tone: 'warn', label: 'Waiting', detail };
+});
 let pollInterval: any = null;
 
 const uploadLabel = (task: UploadTask) => task.year ? `${task.title || 'Unknown Media'} (${task.year})` : task.title || 'Unknown Media';
@@ -164,10 +213,11 @@ const fetchQueues = async () => {
 };
 
 const cancelUpload = async (id: number) => {
-  if (!confirm("Cancel this upload? Files it already finished stay in the library; the one in progress is removed.")) return;
+  if (!(await ask({ title: 'Cancel upload', message: 'Cancel this upload? Files it already finished stay in the library; the one in progress is removed.', confirmLabel: 'Cancel upload', cancelLabel: 'Keep', danger: true }))) return;
   try {
     await fetch(`${apiUrl}/uploads/${id}`, { method: 'DELETE' });
     fetchQueues();
+    refreshStatus();
   } catch (err) {
     console.error(err);
   }
@@ -178,6 +228,7 @@ const retryUpload = async (id: number) => {
     const res = await fetch(`${apiUrl}/uploads/${id}/retry`, { method: 'POST' });
     if (res.ok) {
       fetchQueues();
+      refreshStatus();
     }
   } catch (err) {
     console.error(err);
@@ -185,10 +236,11 @@ const retryUpload = async (id: number) => {
 };
 
 const cancelDownload = async (id: number) => {
-  if (!confirm("Cancel this download task?")) return;
+  if (!(await ask({ title: 'Cancel download', message: 'Cancel this download task?', confirmLabel: 'Cancel download', cancelLabel: 'Keep', danger: true }))) return;
   try {
     await fetch(`${apiUrl}/downloads/${id}`, { method: 'DELETE' });
     fetchQueues();
+    refreshStatus();
   } catch (err) {
     console.error(err);
   }
@@ -199,6 +251,7 @@ const retryDownload = async (id: number) => {
     const res = await fetch(`${apiUrl}/downloads/${id}/retry`, { method: 'POST' });
     if (res.ok) {
       fetchQueues();
+      refreshStatus();
     }
   } catch (err) {
     console.error(err);
@@ -260,13 +313,51 @@ onUnmounted(() => {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: var(--success);
-  box-shadow: 0 0 10px var(--success);
-  animation: pulse 2s ease-in-out infinite;
+  background: var(--outline);
 }
 
-@keyframes pulse {
-  50% { opacity: 0.4; }
+.status-dot.tone-good { background: var(--success); box-shadow: 0 0 10px var(--success); }
+.status-dot.tone-warn { background: var(--warning); box-shadow: 0 0 10px var(--warning); }
+.status-dot.tone-bad { background: var(--error); box-shadow: 0 0 10px var(--error); }
+
+.stat-split {
+  color: var(--on-surface-variant);
+  font-size: 0.8rem;
+}
+
+.queue-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 16px;
+  margin-bottom: var(--sp-md);
+  border-radius: var(--r-lg);
+  border: 1px solid rgba(245, 191, 0, 0.35);
+  background: rgba(245, 191, 0, 0.1);
+  color: var(--on-surface);
+  font-weight: 600;
+}
+
+.queue-banner.tone-bad {
+  border-color: rgba(255, 180, 171, 0.35);
+  background: rgba(147, 0, 10, 0.18);
+}
+
+.queue-banner svg {
+  flex-shrink: 0;
+  color: var(--warning);
+}
+
+.queue-banner.tone-bad svg {
+  color: var(--error);
+}
+
+.queue-banner-link {
+  margin-left: auto;
+  padding: 4px 0;
+  color: var(--primary);
+  font-weight: 600;
 }
 
 .task-titleblock {
@@ -396,6 +487,15 @@ onUnmounted(() => {
 @media (max-width: 768px) {
   .queue-container {
     flex-direction: column;
+  }
+
+  .stats-bento {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .stat-card {
+    padding: var(--sp-sm);
   }
 }
 </style>

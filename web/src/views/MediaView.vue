@@ -118,6 +118,13 @@ import BaseModal from '../components/BaseModal.vue';
 import TmdbSearchPanel from '../components/tmdb/TmdbSearchPanel.vue';
 import type { TmdbSearchResult } from '../composables/useTmdbSearch';
 import { normalizeText } from '../utils/normalize';
+import { useNotifications, viewInTransfers } from '../composables/useNotifications';
+import { useSystemStatus } from '../composables/useSystemStatus';
+import { useConfirm } from '../composables/useConfirm';
+
+const notify = useNotifications();
+const ask = useConfirm();
+const { refresh: refreshStatus } = useSystemStatus();
 
 const props = defineProps<{
   type: 'movies' | 'series' | 'telegram';
@@ -357,7 +364,7 @@ watch(() => props.type, (type) => {
 });
 
 const handleDelete = async (item: any) => {
-  if (!confirm(`Are you sure you want to delete "${item.title}" from Telegram backups (database records)?`)) {
+  if (!(await ask({ title: 'Delete backup', message: `Are you sure you want to delete "${item.title}" from Telegram backups (database records)?`, confirmLabel: 'Delete', danger: true }))) {
     return;
   }
   try {
@@ -374,7 +381,7 @@ const handleDelete = async (item: any) => {
     emit('refresh');
   } catch (e: any) {
     console.error(e);
-    alert(e.message || 'Error deleting backup');
+    notify.error(e.message || 'Error deleting backup');
   }
 };
 
@@ -391,10 +398,11 @@ const handleDownloadAll = async (media: any) => {
     }
     const res = await fetch(url, { method: 'POST' });
     if (!res.ok) throw new Error('Error enqueuing download.');
-    alert(`Download queued for: ${media.title}`);
+    notify.success(`Download queued for: ${media.title}`, viewInTransfers);
+    refreshStatus();
   } catch (e: any) {
     console.error(e);
-    alert(e.message || 'Error enqueuing download');
+    notify.error(e.message || 'Error enqueuing download');
   }
 };
 
@@ -403,10 +411,11 @@ const handleDownloadSeason = async (event: { seriesId: number, seasonNumber: num
     const url = `${apiUrl}/downloads/enqueue/series/${event.seriesId}/season/${event.seasonNumber}`;
     const res = await fetch(url, { method: 'POST' });
     if (!res.ok) throw new Error('Error enqueuing download.');
-    alert(`Download queued for Season ${event.seasonNumber} of ${event.title}`);
+    notify.success(`Download queued for Season ${event.seasonNumber} of ${event.title}`, viewInTransfers);
+    refreshStatus();
   } catch (e: any) {
     console.error(e);
-    alert(e.message || 'Error enqueuing download');
+    notify.error(e.message || 'Error enqueuing download');
   }
 };
 
@@ -415,16 +424,17 @@ const handleDownloadEpisode = async (event: { seriesId: number, seasonNumber: nu
     const url = `${apiUrl}/downloads/enqueue/series/${event.seriesId}/season/${event.seasonNumber}/episode/${event.episodeNumber}`;
     const res = await fetch(url, { method: 'POST' });
     if (!res.ok) throw new Error('Error enqueuing download.');
-    alert(`Download queued for S${event.seasonNumber.toString().padStart(2, '0')}E${event.episodeNumber.toString().padStart(2, '0')} of ${event.title}`);
+    notify.success(`Download queued for S${event.seasonNumber.toString().padStart(2, '0')}E${event.episodeNumber.toString().padStart(2, '0')} of ${event.title}`, viewInTransfers);
+    refreshStatus();
   } catch (e: any) {
     console.error(e);
-    alert(e.message || 'Error enqueuing download');
+    notify.error(e.message || 'Error enqueuing download');
   }
 };
 
 const handleUpload = async (media: any) => {
   if (!media.path) {
-    alert('Could not find the local file path in Jellyfin.');
+    notify.error('Could not find the local file path in Jellyfin.');
     return;
   }
   try {
@@ -443,10 +453,11 @@ const handleUpload = async (media: any) => {
       body: JSON.stringify(payload)
     });
     if (!res.ok) throw new Error('Error queuing the upload.');
-    alert(`Upload queued for: ${media.title}`);
+    notify.success(`Upload queued for: ${media.title}`, viewInTransfers);
+    refreshStatus();
   } catch (e: any) {
     console.error(e);
-    alert(e.message || 'Error enqueuing upload');
+    notify.error(e.message || 'Error enqueuing upload');
   }
 };
 
@@ -465,16 +476,16 @@ const selectTMDBResult = async (result: TmdbSearchResult) => {
       })
     });
     if (res.ok) {
-      alert(`"${result.title}" (${result.year}) added successfully to the local library.`);
+      notify.success(`"${result.title}" (${result.year}) added successfully to the local library.`);
       addMediaModalOpen.value = false;
       emit('refresh'); // trigger library refresh
     } else {
       const txt = await res.text();
-      alert("Error adding: " + txt);
+      notify.error("Error adding: " + txt);
     }
   } catch (err) {
     console.error(err);
-    alert("Connection error.");
+    notify.error("Connection error.");
   } finally {
     addingMedia.value = false;
   }

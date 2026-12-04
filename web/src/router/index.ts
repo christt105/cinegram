@@ -52,6 +52,7 @@ const router = createRouter({
     },
     {
       path: '/settings',
+      alias: '/system',
       name: 'settings',
       component: SettingsView
     }

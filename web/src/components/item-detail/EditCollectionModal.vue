@@ -93,6 +93,9 @@ import { ref, useId } from 'vue'
 import { apiUrl } from '../../config'
 import type { MetadataVocabulary, TelegramCollection } from '../../api/cinegram'
 import BaseModal from '../BaseModal.vue'
+import { useNotifications } from '../../composables/useNotifications'
+
+const notify = useNotifications()
 
 const props = defineProps<{
   collection: TelegramCollection
@@ -159,14 +162,14 @@ const save = async () => {
     })
 
     if (res.ok) {
-      alert("Collection updated successfully.")
+      notify.success("Collection updated successfully.")
       emit('saved')
     } else {
-      alert("Error saving changes.")
+      notify.error("Error saving changes.")
     }
   } catch (err) {
     console.error(err)
-    alert("Connection error.")
+    notify.error("Connection error.")
   }
 }
 </script>

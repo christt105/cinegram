@@ -70,3 +70,14 @@ export const technicalSummary = (technicalMetadata: string | null | undefined) =
 
 export const collectionLabel = (col: { id: number; name?: string | null; quality?: string | null }) =>
   col.name || col.quality || 'Collection #' + col.id
+
+/** How long ago `since` was, as "for 12 min", "for 3 h", "for 2 days". */
+export const formatSince = (since: string | Date, now: number = Date.now()) => {
+  const minutes = Math.max(0, Math.floor((now - new Date(since).getTime()) / 60000))
+  if (minutes < 1) return 'for less than a minute'
+  if (minutes < 60) return `for ${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `for ${hours} h`
+  const days = Math.floor(hours / 24)
+  return `for ${days} ${days === 1 ? 'day' : 'days'}`
+}
