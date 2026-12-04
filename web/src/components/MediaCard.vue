@@ -1,25 +1,22 @@
 <template>
-  <router-link :to="detailPath" class="media-card glass-panel">
+  <article class="media-card glass-panel">
     <div class="media-image-container">
       <img :src="media.coverUrl" alt="" class="media-image" v-if="media.coverUrl" />
       <div v-else class="media-image-fallback">
         <Clapperboard :size="40" />
       </div>
 
-      <!-- Collections count (Telegram library) or backup status badge -->
-      <div v-if="showCollectionCount" class="status-badge collections" aria-hidden="true">
+      <div v-if="telegramView" class="status-badge collections" aria-hidden="true">
         <Layers :size="12" />
         {{ media.collectionCount || 0 }}
       </div>
-      <div v-else class="status-badge" :class="media.isOnTelegram ? 'backed-up' : 'pending'" aria-hidden="true">
-        <component :is="media.isOnTelegram ? CheckCircle : RefreshCw" :size="12" />
-        {{ media.isOnTelegram ? 'Backed up' : 'Pending' }}
+      <div class="status-badge" :class="badge.tone" aria-hidden="true">
+        <component :is="badge.icon" :size="12" :class="{ spinning: media.upload === 'uploading' }" />
+        {{ badge.text }}
       </div>
 
-      <!-- Type chip -->
       <span class="type-chip label-caps" aria-hidden="true">{{ media.type }}</span>
 
-      <!-- Hover and focus overlay -->
       <div class="media-overlay" aria-hidden="true">
         <span class="overlay-btn label-caps">
           <Info :size="14" /> View Details
@@ -28,23 +25,40 @@
     </div>
 
     <div class="media-content">
-      <h2 class="media-title">{{ media.title || 'Unknown Title' }}</h2>
+      <h2 class="media-title">
+        <router-link :to="detailPath" class="media-link">
+          {{ media.title || 'Unknown Title' }}<span class="sr-only">, {{ statusText }}</span>
+        </router-link>
+      </h2>
       <div class="media-meta">
         <span class="media-year">{{ media.year || '—' }}</span>
         <span class="media-quality label-caps" v-if="media.resolutions && media.resolutions.length">
           {{ media.resolutions[0] }}
         </span>
-        <span class="sr-only">, {{ statusText }}</span>
       </div>
+      <div v-if="telegramView && media.totalSize" class="media-copy">
+        <span>{{ formatSize(media.totalSize) }}</span>
+        <span v-if="media.latestCopy">Copy {{ formatDay(media.latestCopy) }}</span>
+      </div>
+      <router-link v-if="media.telegramPath" :to="media.telegramPath" class="telegram-link label-caps">
+        <Send :size="12" aria-hidden="true" /> Telegram card<span class="sr-only">: {{ media.title || 'Unknown Title' }}</span>
+      </router-link>
     </div>
-  </router-link>
+  </article>
 </template>
+
+<script lang="ts">
+export type BackupState = 'backed_up' | 'partial' | 'none';
+export type UploadState = 'queued' | 'uploading';
+</script>
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { CheckCircle, RefreshCw, Info, Clapperboard, Layers } from 'lucide-vue-next';
+import type { Component } from 'vue';
+import { CheckCircle, CircleDashed, CircleOff, CircleSlash, Clock, Cloud, Info, Clapperboard, Layers, LoaderCircle, MonitorPlay, Send } from 'lucide-vue-next';
 import type { Media } from '../api/jellyfin';
 import type { CatalogSeason } from '../api/cinegram';
+import { formatDay, formatSize } from '../utils/format';
 
 interface UIMedia extends Media {
   isOnTelegram?: boolean;
@@ -52,13 +66,20 @@ interface UIMedia extends Media {
   seasons?: CatalogSeason[];
   rawId?: number;
   collectionCount?: number;
+  backup?: BackupState;
+  episodesBacked?: number;
+  episodesTotal?: number;
+  upload?: UploadState | null;
+  telegramPath?: string;
+  totalSize?: number;
+  latestCopy?: string | null;
 }
 
 const props = withDefaults(defineProps<{
   media: UIMedia,
-  showCollectionCount?: boolean
+  telegramView?: boolean
 }>(), {
-  showCollectionCount: false
+  telegramView: false
 });
 
 defineEmits(['delete', 'download-all', 'download-season', 'download-episode', 'upload']);
@@ -70,30 +91,74 @@ const detailPath = computed(() => {
     : `/jellyfin/${typeParam}/${props.media.id}`;
 });
 
-const statusText = computed(() => {
-  if (props.showCollectionCount) {
-    const count = props.media.collectionCount || 0;
-    return `${count} ${count === 1 ? 'collection' : 'collections'}`;
+const badge = computed((): { text: string; tone: string; icon: Component } => {
+  const m = props.media;
+  if (props.telegramView) {
+    return m.isInJellyfin
+      ? { text: 'Also in Jellyfin', tone: 'in-jellyfin', icon: MonitorPlay }
+      : { text: 'Only on Telegram', tone: 'only-telegram', icon: Cloud };
   }
-  return props.media.isOnTelegram ? 'Backed up' : 'Pending';
+  if (m.upload === 'uploading') return { text: 'Uploading', tone: 'active', icon: LoaderCircle };
+  if (m.upload === 'queued') return { text: 'Queued', tone: 'active', icon: Clock };
+  if (m.backup === 'backed_up') return { text: 'Backed up', tone: 'backed-up', icon: CheckCircle };
+  if (m.backup === 'partial') {
+    const text = m.episodesTotal != null ? `Partial ${m.episodesBacked ?? 0}/${m.episodesTotal}` : 'Partial';
+    return { text, tone: 'partial', icon: CircleDashed };
+  }
+  return { text: 'Not backed up', tone: 'not-backed-up', icon: m.type === 'series' ? CircleOff : CircleSlash };
+});
+
+const statusText = computed(() => {
+  const m = props.media;
+  if (props.telegramView) {
+    const count = m.collectionCount || 0;
+    return `${badge.value.text}, ${count} ${count === 1 ? 'collection' : 'collections'}`;
+  }
+  let state = 'Not backed up';
+  if (m.backup === 'backed_up') state = 'Backed up';
+  else if (m.backup === 'partial') {
+    state = m.episodesTotal != null
+      ? `Partial, ${m.episodesBacked ?? 0} of ${m.episodesTotal} episodes backed up`
+      : 'Partial';
+  }
+  return m.upload ? `${badge.value.text}, ${state}` : state;
 });
 </script>
 
 <style scoped>
 .media-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   height: 100%;
-  cursor: pointer;
   border-radius: var(--r-xl);
   color: inherit;
   text-decoration: none;
 }
 
-.media-card:focus-visible {
+.media-card:has(.media-link:focus-visible) {
   outline: 2px solid var(--primary);
   outline-offset: 3px;
+}
+
+.media-link {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: inherit;
+  text-decoration: none;
+}
+
+.media-link:focus-visible {
+  outline: none;
+}
+
+.media-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
 }
 
 .media-card:hover {
@@ -132,8 +197,10 @@ const statusText = computed(() => {
 /* Status badge */
 .status-badge {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  bottom: 8px;
+  left: 8px;
+  max-width: calc(100% - 16px);
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -152,15 +219,33 @@ const statusText = computed(() => {
   color: #05270f;
 }
 
-.status-badge.pending {
-  background: rgba(53, 53, 52, 0.8);
-  color: var(--on-surface-variant);
+.status-badge.partial {
+  background: rgba(250, 204, 21, 0.92);
+  color: #2b2100;
+}
+
+.status-badge.active {
+  background: rgba(96, 165, 250, 0.92);
+  color: #04172f;
+}
+
+.status-badge.not-backed-up,
+.status-badge.only-telegram {
+  background: rgba(53, 53, 52, 0.85);
+  color: var(--on-surface);
   border: 1px solid var(--outline-variant);
 }
 
+.status-badge.in-jellyfin {
+  background: rgba(214, 186, 255, 0.92);
+  color: #23083f;
+}
+
 .status-badge.collections {
-  top: auto;
-  bottom: 8px;
+  top: 8px;
+  bottom: auto;
+  left: auto;
+  right: 8px;
   background: rgba(14, 14, 14, 0.72);
   color: var(--secondary);
   border: 1px solid var(--outline-variant);
@@ -183,16 +268,16 @@ const statusText = computed(() => {
   position: absolute;
   inset: 0;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: center;
   padding: 16px;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.85), transparent 55%);
+  background: rgba(0, 0, 0, 0.45);
   opacity: 0;
   transition: opacity 0.3s ease;
 }
 
 .media-card:hover .media-overlay,
-.media-card:focus-visible .media-overlay {
+.media-card:has(.media-link:focus-visible) .media-overlay {
   opacity: 1;
 }
 
@@ -243,6 +328,46 @@ const statusText = computed(() => {
   font-size: 11px;
 }
 
+.media-copy span {
+  white-space: nowrap;
+}
+
+.media-copy {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+  font-size: 0.8rem;
+  color: var(--on-surface-variant);
+}
+
+.telegram-link {
+  position: relative;
+  z-index: 2;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px;
+  margin-top: 2px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--outline-variant);
+  color: var(--secondary);
+  font-size: 11px;
+  text-decoration: none;
+}
+
+.telegram-link:hover {
+  background: var(--surface-container-highest);
+  color: var(--on-surface);
+}
+
+.telegram-link:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 @media (max-width: 768px) {
   .media-content {
     padding: 12px 14px;
@@ -258,6 +383,14 @@ const statusText = computed(() => {
 
   .media-overlay {
     display: none;
+  }
+
+  .media-link {
+    display: inline;
+  }
+
+  .telegram-link {
+    min-height: 44px;
   }
 }
 </style>

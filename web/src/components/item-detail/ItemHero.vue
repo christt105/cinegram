@@ -10,6 +10,7 @@
       <div style="display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;">
         <h1 style="margin: 0; font-size: 2.2rem; font-weight: 700;">{{ title || 'Unknown Title' }}</h1>
         <span class="year-badge" style="background: rgba(255,255,255,0.1); padding: 0.25rem 0.6rem; border-radius: 8px; font-size: 0.9rem; font-weight: 600; border: 1px solid rgba(255,255,255,0.15);">{{ item.release_year }}</span>
+        <span v-if="heroSize" class="size-badge"><span class="sr-only">Total size </span>{{ formatSize(heroSize) }}</span>
         <div v-if="item.tmdb_id" style="display: inline-flex; align-items: center; gap: 0.35rem;">
           <a :href="type === 'movies' ? 'https://www.themoviedb.org/movie/' + item.tmdb_id : 'https://www.themoviedb.org/tv/' + item.tmdb_id" target="_blank" rel="noopener noreferrer" class="tmdb-link" style="display: inline-flex; align-items: center; gap: 0.4rem; background: rgba(13, 37, 63, 0.65); border: 1px solid rgba(1, 180, 228, 0.4); padding: 0.25rem 0.6rem; border-radius: 8px; font-size: 0.85rem; font-weight: 600; color: #90cea1; text-decoration: none; transition: all 0.2s; height: 30px;">
             <span style="color: #01b4e4; font-weight: 800;">TMDB:</span> {{ item.tmdb_id }}
@@ -48,6 +49,8 @@ import { ref, computed } from 'vue'
 import { Copy, Check, FolderSync, FolderOpen, Search, Image as ImageIcon, Trash2 } from 'lucide-vue-next'
 import { copyText } from '../../utils/clipboard'
 import type { CatalogItem } from '../../api/cinegram'
+import { collectionsOf, totalSize } from '../../utils/catalog'
+import { formatSize } from '../../utils/format'
 import { useNotifications } from '../../composables/useNotifications'
 
 const notify = useNotifications()
@@ -67,6 +70,7 @@ const emit = defineEmits<{
 }>()
 
 const title = computed(() => 'title' in props.item ? props.item.title : props.item.manual_title)
+const heroSize = computed(() => totalSize(collectionsOf(props.item)))
 
 const copied = ref(false)
 
@@ -85,6 +89,16 @@ const copyTmdbId = () => {
 
 <style scoped src="./buttons.css"></style>
 <style scoped>
+.size-badge {
+  background: rgba(255, 255, 255, 0.1);
+  padding: 0.25rem 0.6rem;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: var(--secondary);
+}
+
 .hero-poster {
   position: relative;
   z-index: 1;

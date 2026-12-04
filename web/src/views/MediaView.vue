@@ -4,6 +4,11 @@
       <div class="content-heading">
         <h1>{{ title }}</h1>
         <p class="content-subtitle">{{ subtitle }}</p>
+        <p v-if="totalsText" class="content-counts">
+          <span>{{ totalsText }}</span>
+          <span v-if="isFiltered" class="content-showing">Showing {{ computedItems.length }}</span>
+        </p>
+        <p class="sr-only" aria-live="polite">{{ announcement }}</p>
       </div>
       <div class="filters">
         <!-- Type filters for Telegram Library -->
@@ -12,11 +17,17 @@
           <button type="button" :class="{ active: telegramFilter === 'movies' }" :aria-pressed="telegramFilter === 'movies'" @click="telegramFilter = 'movies'">Movies</button>
           <button type="button" :class="{ active: telegramFilter === 'series' }" :aria-pressed="telegramFilter === 'series'" @click="telegramFilter = 'series'">Series</button>
         </div>
+        <div v-if="props.type === 'telegram'" class="segmented" role="group" aria-label="Jellyfin presence">
+          <button type="button" :class="{ active: presenceFilter === 'all' }" :aria-pressed="presenceFilter === 'all'" @click="presenceFilter = 'all'">All</button>
+          <button type="button" :class="{ active: presenceFilter === 'only_telegram' }" :aria-pressed="presenceFilter === 'only_telegram'" @click="presenceFilter = 'only_telegram'">Only on Telegram</button>
+          <button type="button" :class="{ active: presenceFilter === 'in_jellyfin' }" :aria-pressed="presenceFilter === 'in_jellyfin'" @click="presenceFilter = 'in_jellyfin'">Also in Jellyfin</button>
+        </div>
 
         <!-- Backup status filter for Jellyfin libraries -->
         <div v-if="props.type !== 'telegram'" class="segmented" role="group" aria-label="Backup status">
           <button type="button" :class="{ active: backupFilter === 'all' }" :aria-pressed="backupFilter === 'all'" @click="backupFilter = 'all'">All</button>
           <button type="button" :class="{ active: backupFilter === 'backed_up' }" :aria-pressed="backupFilter === 'backed_up'" @click="backupFilter = 'backed_up'">Backed up</button>
+          <button v-if="props.type === 'series'" type="button" :class="{ active: backupFilter === 'partial' }" :aria-pressed="backupFilter === 'partial'" @click="backupFilter = 'partial'">Partial</button>
           <button type="button" :class="{ active: backupFilter === 'not_backed_up' }" :aria-pressed="backupFilter === 'not_backed_up'" @click="backupFilter = 'not_backed_up'">Not backed up</button>
         </div>
 
@@ -41,6 +52,10 @@
       <AlertCircle :size="18" />
       <span>{{ activeError }}</span>
     </div>
+    <div v-if="props.type === 'series' && coverageError" class="local-warning glass-panel">
+      <AlertCircle :size="18" />
+      <span>{{ coverageError }}. Series show as backed up when any episode is on Telegram.</span>
+    </div>
 
     <div v-if="loading && computedItems.length === 0" class="state-message">
       <div class="spinner"></div>
@@ -57,7 +72,7 @@
           v-for="item in pagedItems"
           :key="item.id"
           :media="item"
-          :show-collection-count="props.type === 'telegram'"
+          :telegram-view="props.type === 'telegram'"
           @delete="handleDelete"
           @download-all="handleDownloadAll"
           @download-season="handleDownloadSeason"
@@ -86,11 +101,13 @@ const PAGE_SIZE = 48;
 
 type SortBy = 'latest_added' | 'popular' | 'alphabetical';
 type TelegramFilter = 'all' | 'movies' | 'series';
-type BackupFilter = 'all' | 'backed_up' | 'not_backed_up';
+type PresenceFilter = 'all' | 'only_telegram' | 'in_jellyfin';
+type BackupFilter = 'all' | 'backed_up' | 'partial' | 'not_backed_up';
 
 interface ViewState {
   sortBy: SortBy;
   telegramFilter: TelegramFilter;
+  presenceFilter: PresenceFilter;
   backupFilter: BackupFilter;
   visibleCount: number;
 }
@@ -103,6 +120,7 @@ function getViewState(type: string): ViewState {
   return viewStateCache.get(type) ?? {
     sortBy: 'latest_added',
     telegramFilter: 'all',
+    presenceFilter: 'all',
     backupFilter: 'all',
     visibleCount: PAGE_SIZE,
   };
@@ -121,10 +139,14 @@ import { normalizeText } from '../utils/normalize';
 import { useNotifications, viewInTransfers } from '../composables/useNotifications';
 import { useSystemStatus } from '../composables/useSystemStatus';
 import { useConfirm } from '../composables/useConfirm';
+import { useCatalogCoverage } from '../composables/useCatalogCoverage';
+import type { BackupState, UploadState } from '../components/MediaCard.vue';
+import { collectionsOf, hasFiles, latestCopy, totalSize } from '../utils/catalog';
 
 const notify = useNotifications();
 const ask = useConfirm();
 const { refresh: refreshStatus } = useSystemStatus();
+const { seriesCoverage, coverageError, uploads, reload: reloadCoverage } = useCatalogCoverage();
 
 const props = defineProps<{
   type: 'movies' | 'series' | 'telegram';
@@ -142,6 +164,7 @@ const emit = defineEmits(['refresh']);
 const saved = getViewState(props.type);
 const sortBy = ref<SortBy>(saved.sortBy);
 const telegramFilter = ref<TelegramFilter>(saved.telegramFilter);
+const presenceFilter = ref<PresenceFilter>(saved.presenceFilter);
 const backupFilter = ref<BackupFilter>(saved.backupFilter);
 
 const title = computed(() => {
@@ -164,105 +187,175 @@ const activeError = computed(() => {
   }
 });
 
-// Cross-reference Jellyfin and Telegram movies/series
-const computedItems = computed(() => {
-  let list: any[] = [];
+const telegramPathOf = (type: 'movie' | 'series', id: number) =>
+  `/item/${type === 'movie' ? 'movies' : 'series'}/${id}`;
 
-  // Index by TMDB id so cross-referencing stays O(n) on large libraries.
-  const jellyfinByTmdb = new Map<number, any>();
-  for (const ji of props.jellyfinItems || []) {
-    if (ji.tmdbId != null) jellyfinByTmdb.set(ji.tmdbId, ji);
+// Upload tasks carry the Jellyfin id of the movie, series, season or episode they upload and, for
+// series, the TMDB id of the series, which is how a season or episode task finds its series card.
+const uploadStates = computed(() => {
+  const byJellyfinId = new Map<string, UploadState>();
+  const byTmdb = new Map<string, UploadState>();
+  const keep = (map: Map<string, UploadState>, key: string, state: UploadState) => {
+    if (map.get(key) !== 'uploading') map.set(key, state);
+  };
+  for (const task of uploads.value) {
+    const state: UploadState | null = task.status === 'uploading' ? 'uploading' : task.status === 'pending' ? 'queued' : null;
+    if (!state) continue;
+    keep(byJellyfinId, task.jellyfin_id, state);
+    if (task.tmdb_id != null) keep(byTmdb, `${task.media_type}:${task.tmdb_id}`, state);
   }
+  return { byJellyfinId, byTmdb };
+});
+
+// Every title of the current library with its backup state, before search and filters.
+const allItems = computed(() => {
+  if (props.type === 'telegram') {
+    const jellyfinMovies = new Set<number>();
+    const jellyfinSeries = new Set<number>();
+    for (const ji of props.jellyfinItems || []) {
+      if (ji.tmdbId == null) continue;
+      (ji.type === 'movie' ? jellyfinMovies : jellyfinSeries).add(ji.tmdbId);
+    }
+    const ratings = new Map<string, number>();
+    for (const ji of props.jellyfinItems || []) {
+      if (ji.tmdbId != null) ratings.set(`${ji.type}:${ji.tmdbId}`, ji.rating || 0);
+    }
+
+    const movies = (props.telegramMovies || []).map(tm => {
+      const collections = collectionsOf(tm);
+      return {
+        id: `tg-movie-${tm.id}`,
+        rawId: tm.id,
+        title: tm.title,
+        year: tm.release_year,
+        type: 'movie' as const,
+        synopsis: tm.overview || 'No synopsis available.',
+        coverUrl: tm.poster_path ? `https://image.tmdb.org/t/p/w500${tm.poster_path}` : '',
+        resolutions: collections.map((c: any) => c.quality).filter(Boolean),
+        tags: [],
+        tmdbId: tm.tmdb_id,
+        isOnTelegram: true,
+        isInJellyfin: tm.tmdb_id != null && jellyfinMovies.has(tm.tmdb_id),
+        collections: tm.collections,
+        collectionCount: collections.length,
+        totalSize: totalSize(collections),
+        latestCopy: latestCopy(collections),
+        dateCreated: tm.created_at || '',
+        rating: ratings.get(`movie:${tm.tmdb_id}`) || 0,
+      };
+    });
+
+    const series = (props.telegramSeries || []).map(ts => {
+      const collections = collectionsOf(ts);
+      return {
+        id: `tg-series-${ts.id}`,
+        rawId: ts.id,
+        title: ts.manual_title,
+        year: ts.release_year,
+        type: 'series' as const,
+        synopsis: ts.overview || 'TV Show backed up on Telegram.',
+        coverUrl: ts.poster_path ? `https://image.tmdb.org/t/p/w500${ts.poster_path}` : '',
+        resolutions: [...new Set(collections.map((c: any) => c.quality).filter(Boolean))],
+        tags: [],
+        tmdbId: ts.tmdb_id,
+        isOnTelegram: true,
+        isInJellyfin: ts.tmdb_id != null && jellyfinSeries.has(ts.tmdb_id),
+        seasons: ts.seasons,
+        collectionCount: collections.length,
+        totalSize: totalSize(collections),
+        latestCopy: latestCopy(collections),
+        dateCreated: ts.created_at || '',
+        rating: ratings.get(`series:${ts.tmdb_id}`) || 0,
+      };
+    });
+
+    return [...movies, ...series];
+  }
+
   const telegramMovieByTmdb = new Map<number, any>();
   for (const tm of props.telegramMovies || []) {
-    if (tm.tmdb_id != null) telegramMovieByTmdb.set(tm.tmdb_id, tm);
+    if (tm.tmdb_id != null && !telegramMovieByTmdb.has(tm.tmdb_id)) telegramMovieByTmdb.set(tm.tmdb_id, tm);
   }
   const telegramSeriesByTmdb = new Map<number, any>();
   for (const ts of props.telegramSeries || []) {
-    if (ts.tmdb_id != null) telegramSeriesByTmdb.set(ts.tmdb_id, ts);
+    if (ts.tmdb_id != null && !telegramSeriesByTmdb.has(ts.tmdb_id)) telegramSeriesByTmdb.set(ts.tmdb_id, ts);
   }
+  const wanted = props.type === 'movies' ? 'movie' : 'series';
+  const { byJellyfinId, byTmdb } = uploadStates.value;
 
-  if (props.type === 'telegram') {
-    // Show only what's on Telegram (Movies & Series)
-    let moviesList: any[] = [];
-    if (telegramFilter.value === 'all' || telegramFilter.value === 'movies') {
-      moviesList = (props.telegramMovies || []).map(tm => {
-        const jItem = tm.tmdb_id != null ? jellyfinByTmdb.get(tm.tmdb_id) : undefined;
-        return {
-          id: `tg-movie-${tm.id}`,
-          rawId: tm.id,
-          title: tm.title,
-          year: tm.release_year,
-          type: 'movie' as const,
-          synopsis: tm.overview || 'No synopsis available.',
-          coverUrl: tm.poster_path ? `https://image.tmdb.org/t/p/w500${tm.poster_path}` : '',
-          resolutions: tm.collections.map((c: any) => c.quality).filter(Boolean),
-          tags: [],
-          tmdbId: tm.tmdb_id,
-          isOnTelegram: true,
-          isInJellyfin: !!jItem,
-          collections: tm.collections,
-          collectionCount: (tm.collections || []).length,
-          dateCreated: tm.created_at || '',
-          rating: jItem ? (jItem.rating || 0) : 0
-        };
-      });
-    }
+  return (props.jellyfinItems || []).filter(item => item.type === wanted).map(item => {
+    const upload = byJellyfinId.get(item.id) ?? (item.tmdbId != null ? byTmdb.get(`${item.type}:${item.tmdbId}`) : undefined) ?? null;
 
-    let seriesList: any[] = [];
-    if (telegramFilter.value === 'all' || telegramFilter.value === 'series') {
-      seriesList = (props.telegramSeries || []).map(ts => {
-        const collections: any[] = [];
-        ts.seasons.forEach((s: any) => {
-          collections.push(...s.collections);
-          s.episodes.forEach((e: any) => {
-            collections.push(...e.collections);
-          });
-        });
-        const jItem = ts.tmdb_id != null ? jellyfinByTmdb.get(ts.tmdb_id) : undefined;
-        return {
-          id: `tg-series-${ts.id}`,
-          rawId: ts.id,
-          title: ts.manual_title,
-          year: ts.release_year,
-          type: 'series' as const,
-          synopsis: ts.overview || 'TV Show backed up on Telegram.',
-          coverUrl: ts.poster_path ? `https://image.tmdb.org/t/p/w500${ts.poster_path}` : '',
-          resolutions: [...new Set(collections.map((c: any) => c.quality).filter(Boolean))],
-          tags: [],
-          tmdbId: ts.tmdb_id,
-          isOnTelegram: true,
-          isInJellyfin: !!jItem,
-          seasons: ts.seasons,
-          collectionCount: collections.length,
-          dateCreated: ts.created_at || '',
-          rating: jItem ? (jItem.rating || 0) : 0
-        };
-      });
-    }
-
-    list = [...moviesList, ...seriesList];
-  } else {
-    // Filter Jellyfin items by type
-    const filteredJellyfin = (props.jellyfinItems || []).filter(item => {
-      if (props.type === 'movies') return item.type === 'movie';
-      if (props.type === 'series') return item.type === 'series';
-      return true;
-    });
-
-    list = filteredJellyfin.map(item => {
-      const tmMatch = item.type === 'movie' && item.tmdbId != null ? telegramMovieByTmdb.get(item.tmdbId) : undefined;
-      const tsMatch = item.type === 'series' && item.tmdbId != null ? telegramSeriesByTmdb.get(item.tmdbId) : undefined;
-      const isTelegramMatch = item.type === 'movie' ? !!tmMatch : !!tsMatch;
+    if (item.type === 'movie') {
+      const match = item.tmdbId != null ? telegramMovieByTmdb.get(item.tmdbId) : undefined;
+      const backed = hasFiles(match?.collections);
       return {
         ...item,
-        rawId: tmMatch ? tmMatch.id : (tsMatch ? tsMatch.id : undefined),
-        collections: tmMatch ? tmMatch.collections : undefined,
-        seasons: tsMatch ? tsMatch.seasons : undefined,
-        isOnTelegram: isTelegramMatch,
-        isInJellyfin: true
+        rawId: match?.id,
+        collections: match?.collections,
+        isOnTelegram: backed,
+        isInJellyfin: true,
+        backup: (backed ? 'backed_up' : 'none') as BackupState,
+        upload,
+        telegramPath: backed ? telegramPathOf('movie', match.id) : undefined,
       };
-    });
+    }
+
+    const match = item.tmdbId != null ? telegramSeriesByTmdb.get(item.tmdbId) : undefined;
+    const coverage = seriesCoverage.value?.get(item.id);
+    let backup: BackupState;
+    const matchHasFiles = !!match && hasFiles(collectionsOf(match));
+    if (coverage && coverage.episodes_total > 0) {
+      backup = coverage.episodes_backed === coverage.episodes_total
+        ? 'backed_up'
+        : coverage.episodes_backed > 0 ? 'partial' : 'none';
+    } else {
+      backup = matchHasFiles ? 'backed_up' : 'none';
+    }
+    return {
+      ...item,
+      rawId: match?.id,
+      seasons: match?.seasons,
+      isOnTelegram: backup !== 'none',
+      isInJellyfin: true,
+      backup,
+      episodesBacked: coverage?.episodes_backed,
+      episodesTotal: coverage?.episodes_total,
+      upload,
+      telegramPath: backup !== 'none' && match ? telegramPathOf('series', match.id) : undefined,
+    };
+  });
+});
+
+const totalsText = computed(() => {
+  const items = allItems.value as any[];
+  if (items.length === 0) return '';
+  if (props.type === 'telegram') {
+    const only = items.filter(i => !i.isInJellyfin).length;
+    return `${items.length} ${items.length === 1 ? 'title' : 'titles'}, ${only} only on Telegram`;
+  }
+  const backed = items.filter(i => i.backup === 'backed_up').length;
+  const partial = items.filter(i => i.backup === 'partial').length;
+  const none = items.filter(i => i.backup === 'none').length;
+  return props.type === 'series'
+    ? `${items.length} in Jellyfin, ${backed} backed up, ${partial} partial, ${none} not backed up`
+    : `${items.length} in Jellyfin, ${backed} backed up, ${none} not backed up`;
+});
+
+const isFiltered = computed(() =>
+  !!props.searchQuery?.trim() ||
+  (props.type === 'telegram' ? telegramFilter.value !== 'all' || presenceFilter.value !== 'all' : backupFilter.value !== 'all'));
+
+const computedItems = computed(() => {
+  let list: any[] = [...allItems.value];
+
+  if (props.type === 'telegram') {
+    if (telegramFilter.value !== 'all') {
+      const wanted = telegramFilter.value === 'movies' ? 'movie' : 'series';
+      list = list.filter(item => item.type === wanted);
+    }
+    if (presenceFilter.value === 'only_telegram') list = list.filter(item => !item.isInJellyfin);
+    else if (presenceFilter.value === 'in_jellyfin') list = list.filter(item => item.isInJellyfin);
   }
 
   // 1. Search Query Filter
@@ -273,11 +366,9 @@ const computedItems = computed(() => {
 
   // 2. Backup status filter (Jellyfin libraries only)
   if (props.type !== 'telegram') {
-    if (backupFilter.value === 'backed_up') {
-      list = list.filter(item => item.isOnTelegram);
-    } else if (backupFilter.value === 'not_backed_up') {
-      list = list.filter(item => !item.isOnTelegram);
-    }
+    if (backupFilter.value === 'backed_up') list = list.filter(item => item.backup === 'backed_up');
+    else if (backupFilter.value === 'partial') list = list.filter(item => item.backup === 'partial');
+    else if (backupFilter.value === 'not_backed_up') list = list.filter(item => item.backup === 'none');
   }
 
   // 3. Sorting
@@ -314,11 +405,23 @@ const persist = () => {
   viewStateCache.set(props.type, {
     sortBy: sortBy.value,
     telegramFilter: telegramFilter.value,
+    presenceFilter: presenceFilter.value,
     backupFilter: backupFilter.value,
     visibleCount: visibleCount.value,
   });
 };
-watch([sortBy, telegramFilter, backupFilter], persist);
+watch([sortBy, telegramFilter, presenceFilter, backupFilter], persist);
+
+// Announced to screen readers only when a filter or the search changes, after typing settles.
+const announcement = ref('');
+let announceTimer: ReturnType<typeof setTimeout> | null = null;
+watch([telegramFilter, presenceFilter, backupFilter, () => props.searchQuery], () => {
+  if (announceTimer) clearTimeout(announceTimer);
+  announceTimer = setTimeout(() => {
+    const count = computedItems.value.length;
+    announcement.value = `Showing ${count} ${count === 1 ? 'title' : 'titles'}`;
+  }, 600);
+});
 
 const loadMore = () => {
   if (!hasMore.value) return;
@@ -342,7 +445,14 @@ onMounted(() => {
   if (sentinel.value) observer.observe(sentinel.value);
 });
 
-onBeforeUnmount(() => observer?.disconnect());
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  if (announceTimer) clearTimeout(announceTimer);
+});
+
+watch(() => props.loading, (loading, wasLoading) => {
+  if (wasLoading && !loading) reloadCoverage();
+});
 
 // The sentinel only exists once the list has items, which lands after the
 // async fetch resolves — later than onMounted. Track the ref so it gets
@@ -359,6 +469,7 @@ watch(() => props.type, (type) => {
   const state = getViewState(type);
   sortBy.value = state.sortBy;
   telegramFilter.value = state.telegramFilter;
+  presenceFilter.value = state.presenceFilter;
   backupFilter.value = state.backupFilter;
   visibleCount.value = state.visibleCount;
 });
@@ -455,6 +566,7 @@ const handleUpload = async (media: any) => {
     if (!res.ok) throw new Error('Error queuing the upload.');
     notify.success(`Upload queued for: ${media.title}`, viewInTransfers);
     refreshStatus();
+    reloadCoverage();
   } catch (e: any) {
     console.error(e);
     notify.error(e.message || 'Error enqueuing upload');
@@ -534,6 +646,30 @@ const selectTMDBResult = async (result: TmdbSearchResult) => {
   color: var(--on-primary);
 }
 
+.content-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 6px;
+  font-size: 0.85rem;
+  color: var(--on-surface-variant);
+}
+
+.content-showing {
+  color: var(--secondary);
+  font-weight: 600;
+}
+
+.content-heading {
+  flex: 1 1 380px;
+}
+
+.filters {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .filters .glass-button {
   white-space: nowrap;
 }
@@ -541,6 +677,16 @@ const selectTMDBResult = async (result: TmdbSearchResult) => {
 @media (max-width: 768px) {
   .segmented button {
     min-height: 44px;
+  }
+
+  .content-heading {
+    flex: none;
+  }
+
+  .filters {
+    flex: none;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
   }
 }
 

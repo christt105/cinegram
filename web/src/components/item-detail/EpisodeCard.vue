@@ -10,7 +10,7 @@
       <div v-for="col in episode.collections" :key="col.id" class="collection-item" style="background: rgba(0,0,0,0.2); padding: 0.5rem; border-radius: 8px; margin-bottom: 0.5rem; border: 1px solid rgba(255,255,255,0.03);">
         <div style="display: flex; flex-direction: column;">
           <span style="font-size: 0.85rem; color: #d1d5db; font-weight: 500;">{{ col.name || col.quality || 'Auto' }}</span>
-          <span style="font-size: 0.75rem; color: #888;">{{ col.files?.length || 0 }} files</span>
+          <span style="font-size: 0.75rem; color: #888;">{{ col.files?.length || 0 }} files<template v-if="col.files?.length">, {{ formatSize(totalSize([col])) }}</template></span>
           <span v-if="col.local_path" style="font-size: 0.75rem; color: #4ade80; display: inline-flex; align-items: center; gap: 4px;" :title="col.local_path"><HardDriveDownload :size="12" aria-hidden="true" /> On disk</span>
         </div>
         <div style="display: flex; gap: 0.25rem; flex-wrap: wrap; justify-content: flex-end;">
@@ -44,6 +44,8 @@ import { computed } from 'vue'
 import { DownloadCloud, Trash2, Edit3, Search, FileSearch, HardDrive, HardDriveDownload } from 'lucide-vue-next'
 import { useCollectionActions } from '../../composables/useCollectionActions'
 import type { CatalogEpisode, TelegramCollection } from '../../api/cinegram'
+import { totalSize } from '../../utils/catalog'
+import { formatSize } from '../../utils/format'
 
 const props = defineProps<{
   episode: CatalogEpisode
