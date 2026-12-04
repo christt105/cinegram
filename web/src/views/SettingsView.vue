@@ -121,6 +121,7 @@
       title="Batch identify"
       :description="`Link the ${selectedOrphanIds.length} selected ${selectedOrphanIds.length === 1 ? 'collection' : 'collections'} to one TMDB movie or series.`"
       :busy="identifyingBatch"
+      ask-media-type
       @close="batchDialogOpen = false"
       @submit="identifyBatch"
     />
@@ -270,7 +271,7 @@ const selectTMDBResult = async (result: TmdbSearchResult) => {
 const batchDialogOpen = ref(false);
 const identifyingBatch = ref(false);
 
-const identifyBatch = async (tmdbId: number) => {
+const identifyBatch = async (tmdbId: number, mediaType?: 'movie' | 'tv') => {
   if (selectedOrphanIds.value.length === 0) return;
   identifyingBatch.value = true;
   try {
@@ -279,11 +280,15 @@ const identifyBatch = async (tmdbId: number) => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         collection_ids: selectedOrphanIds.value,
-        tmdb_id: tmdbId
+        tmdb_id: tmdbId,
+        media_type: mediaType
       })
     });
     if (res.ok) {
-      notify.success("Batch identification completed successfully.");
+      const { results } = await res.json() as { results: { status: string }[] };
+      const failed = results.filter(r => r.status !== "success").length;
+      if (failed > 0) notify.error(`${failed} of ${results.length} collections could not be identified.`);
+      else notify.success("Batch identification completed successfully.");
       batchDialogOpen.value = false;
       fetchOrphans();
       refreshStatus();

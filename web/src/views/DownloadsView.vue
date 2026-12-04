@@ -238,7 +238,7 @@ const confirmRow = async (row: WatchedFile) => {
   if (!row.guess_tmdb_id) return;
   if (!(await ask({ title: 'Move into the library', message: `Move "${row.filename}" into the library as "${guessLabel(row)}"?`, confirmLabel: 'Move' }))) return;
   try {
-    const resolution = await confirmWatchedFile(row.id, row.guess_tmdb_id, row.guess_season, row.guess_episode);
+    const resolution = await confirmWatchedFile(row.id, row.guess_tmdb_id, row.guess_season, row.guess_episode, row.guess_media_type);
     notifyResolved(resolution, 'Confirmed');
     await fetchFiles();
     refreshStatus();
@@ -264,7 +264,7 @@ const confirmSelected = async () => {
         continue;
       }
       try {
-        await confirmWatchedFile(row.id, row.guess_tmdb_id, row.guess_season, row.guess_episode);
+        await confirmWatchedFile(row.id, row.guess_tmdb_id, row.guess_season, row.guess_episode, row.guess_media_type);
       } catch (err) {
         console.error(err);
         failed.push(row.filename);
@@ -316,7 +316,7 @@ const applyBatchCorrection = async (result: TmdbSearchResult) => {
   try {
     for (const row of targets) {
       try {
-        await correctWatchedFile(row.id, result.id, row.guess_season, row.guess_episode);
+        await correctWatchedFile(row.id, result.id, row.guess_season, row.guess_episode, result.media_type);
       } catch (err) {
         console.error(err);
         failed.push(row.filename);

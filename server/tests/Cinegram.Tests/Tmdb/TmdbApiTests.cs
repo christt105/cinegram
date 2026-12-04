@@ -128,4 +128,14 @@ public class TmdbApiTests
         Assert.Equal("Breaking Bad", title!.Name);
         Assert.Equal(0, handler.Count("/movie/"));
     }
+
+    [Theory]
+    [InlineData("movie", "movie")]
+    [InlineData("tv", "tv")]
+    [InlineData("series", "tv")]
+    [InlineData("Series", "tv")]
+    [InlineData("person", null)]
+    [InlineData(null, null)]
+    public void Media_types_normalize_to_tmdb_names(string? raw, string? expected) =>
+        Assert.Equal(expected, TmdbMediaType.Normalize(raw));
 }

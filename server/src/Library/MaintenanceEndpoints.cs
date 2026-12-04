@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Cinegram.Backups;
 using Cinegram.Data;
 using Cinegram.Infrastructure;
+using Cinegram.Tmdb;
 using Cinegram.Watch;
 
 namespace Cinegram.Library;
@@ -19,7 +20,8 @@ public static class MaintenanceEndpoints
 
     public record BatchRequest(
         [property: JsonPropertyName("collection_ids")] List<int>? CollectionIds,
-        [property: JsonPropertyName("tmdb_id")] int? TmdbId);
+        [property: JsonPropertyName("tmdb_id")] int? TmdbId,
+        [property: JsonPropertyName("media_type")] string? MediaType = null);
 
     public static void Map(IEndpointRouteBuilder app)
     {
@@ -46,13 +48,15 @@ public static class MaintenanceEndpoints
         {
             if (request is not { CollectionIds: { } ids, TmdbId: { } tmdbId })
                 return Error(422, "collection_ids and tmdb_id are required");
+            if (request.MediaType is not null && TmdbMediaType.Normalize(request.MediaType) is null)
+                return Error(422, "media_type must be movie or tv");
 
             var results = new List<BatchResult>();
             foreach (var id in ids)
             {
                 try
                 {
-                    results.Add(await identifier.IdentifyAsync(id, new CatalogIdentifier.Request(tmdbId), ct)
+                    results.Add(await identifier.IdentifyAsync(id, new CatalogIdentifier.Request(tmdbId, request.MediaType), ct)
                         ? new BatchResult(id, "success")
                         : new BatchResult(id, "error", "Collection not found or TMDB id not found"));
                 }

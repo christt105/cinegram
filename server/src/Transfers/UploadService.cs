@@ -7,6 +7,7 @@ using Cinegram.Data;
 using Cinegram.Infrastructure;
 using Cinegram.Jellyfin;
 using Cinegram.Library;
+using Cinegram.Tmdb;
 using Cinegram.MediaFiles;
 using Cinegram.TelegramBot;
 
@@ -291,6 +292,7 @@ public class UploadService
                             UserMessageId: stored.UserMessageId,
                             TmdbId: task.TmdbId,
                             TechnicalMetadata: partIndex == 0 ? technicalMetadata : null,
+                            MediaType: TmdbMediaType.Normalize(task.MediaType),
                             CollectionId: partsCollectionId));
                         partsCollectionId ??= added.CollectionId;
                         partial.Registered(added.FileId);
@@ -313,7 +315,8 @@ public class UploadService
                         stored.MessageId, fileInfo.Name, fileInfo.Length, mime, DateTime.UtcNow,
                         UserMessageId: stored.UserMessageId,
                         TmdbId: task.TmdbId,
-                        TechnicalMetadata: technicalMetadata));
+                        TechnicalMetadata: technicalMetadata,
+                        MediaType: TmdbMediaType.Normalize(task.MediaType)));
                     partial.Registered(added.FileId);
                 }
 

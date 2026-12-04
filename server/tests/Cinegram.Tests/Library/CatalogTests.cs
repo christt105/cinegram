@@ -1068,6 +1068,63 @@ Assert.True(await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier
         Assert.Equal(expected, CollectionNames.BaseName(filename, mimeType));
 
     [Fact]
+    public async Task A_dotted_scene_name_is_kept_whole_and_identified_by_its_full_title()
+    {
+        _tmdb.Add(Movie(301528, "Toy Story 4", "2019-06-19"), searchAs: "Toy Story 4");
+
+        var result = await Upload("Toy.Story.4.2019.1080p.mkv");
+
+        Assert.Equal("Toy.Story.4.2019.1080p", (await Row(result.CollectionId)).Name);
+        Assert.Equal(301528, (await _catalog.GetMovieAsync(result.MovieId!.Value))!.TmdbId);
+        Assert.DoesNotContain("Toy", _tmdb.Searches);
+    }
+
+    [Fact]
+    public async Task Split_volumes_of_two_titles_sharing_a_prefix_stay_apart()
+    {
+        _tmdb.Add(Movie(24, "Kill Bill Vol. 1", "2003-10-10"), searchAs: "Kill Bill Vol 1");
+        _tmdb.Add(Movie(393, "Kill Bill Vol. 2", "2004-04-16"), searchAs: "Kill Bill Vol 2");
+
+        var one = await Upload("Kill Bill Vol. 1 (2003).zip.001", "application/zip");
+        var oneB = await Upload("Kill Bill Vol. 1 (2003).zip.002", "application/zip");
+        var two = await Upload("Kill Bill Vol. 2 (2004).zip.001", "application/zip");
+        var twoB = await Upload("Kill Bill Vol. 2 (2004).zip.002", "application/zip");
+
+        Assert.Equal(one.CollectionId, oneB.CollectionId);
+        Assert.Equal(two.CollectionId, twoB.CollectionId);
+        Assert.NotEqual(one.CollectionId, two.CollectionId);
+        Assert.Equal("Kill Bill Vol. 2 (2004)", (await Row(two.CollectionId)).Name);
+        Assert.Equal(24, (await _catalog.GetMovieAsync(one.MovieId!.Value))!.TmdbId);
+        Assert.Equal(393, (await _catalog.GetMovieAsync(two.MovieId!.Value))!.TmdbId);
+    }
+
+    [Fact]
+    public async Task A_dotted_episode_name_links_its_series_season_and_episode()
+    {
+        _tmdb.Add(Show(62560, "Mr. Robot", "2015-06-24"), searchAs: "Mr Robot");
+
+        var result = await Upload("Mr. Robot S01E01.mkv");
+
+        var collection = await Row(result.CollectionId);
+        Assert.Equal("Mr. Robot S01E01", collection.Name);
+        Assert.Equal((1, 1), (collection.Episode!.Season!.SeasonNumber, collection.Episode.EpisodeNumber));
+    }
+
+    [Fact]
+    public async Task An_upload_for_a_series_takes_season_and_episode_from_the_file_name()
+    {
+        _tmdb.Add(Movie(4242, "A movie with the same id"));
+        _tmdb.Add(Show(4242, "Show"));
+
+        var result = await Upload("Show.S02E05.1080p.mkv", tmdbId: 4242, mediaType: "series", joinByName: false);
+
+        var collection = await Row(result.CollectionId);
+        Assert.Null(collection.SeasonId);
+        Assert.Equal((2, 5), (collection.Episode!.Season!.SeasonNumber, collection.Episode.EpisodeNumber));
+        Assert.Empty(await _catalog.ListMoviesAsync());
+    }
+
+    [Fact]
     public async Task The_uploader_puts_later_volumes_in_the_collection_it_names()
     {
         var earlier = await Upload("Postres.zip.001", "application/zip");
@@ -1102,6 +1159,52 @@ Assert.True(await _identifier.IdentifyAsync(collection.Id, new CatalogIdentifier
         var part = await Upload("Postres.zip.001", "application/zip");
 
         Assert.NotEqual(video.CollectionId, part.CollectionId);
+    }
+
+    // Media type and library matching
+
+    [Fact]
+    public async Task The_chosen_type_picks_the_series_when_a_movie_shares_its_id()
+    {
+        _tmdb.Add(Movie(1396, "Another 1396"));
+        _tmdb.Add(Show(1396, "Breaking Bad"));
+        var orphan = (await Upload("zzqx something.mkv")).CollectionId;
+
+        await Json(await _http.PostAsJsonAsync($"/collections/{orphan}/identify", new { tmdb_id = 1396, media_type = "series" }));
+
+        Assert.NotNull((await Row(orphan)).SeasonId);
+        Assert.Empty(await _catalog.ListMoviesAsync());
+        Assert.DoesNotContain(("movie", 1396), _tmdb.Lookups);
+    }
+
+    [Fact]
+    public async Task A_batch_identification_uses_the_chosen_type()
+    {
+        _tmdb.Add(Movie(1396, "Another 1396"));
+        _tmdb.Add(Show(1396, "Breaking Bad"));
+        var orphan = (await Upload("zzqx something.mkv")).CollectionId;
+
+        await Json(await _http.PostAsJsonAsync("/maintenance/identify-batch",
+            new { collection_ids = new[] { orphan }, tmdb_id = 1396, media_type = "tv" }));
+
+        Assert.Single(await _catalog.ListSeriesAsync());
+        Assert.Empty(await _catalog.ListMoviesAsync());
+        Assert.Equal((HttpStatusCode)422, (await _http.PostAsJsonAsync("/maintenance/identify-batch",
+            new { collection_ids = new[] { orphan }, tmdb_id = 1396, media_type = "person" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_library_match_respects_the_year()
+    {
+        var old = await Add(new Movie { TmdbId = 841, Title = "Dune", ReleaseYear = 1984 });
+        await Add(new Collection { Name = "Dune 1984", MovieId = old.Id });
+        _tmdb.Add(Movie(438631, "Dune", "2021-09-15"), searchAs: "Dune");
+
+        var recent = await Upload("Dune (2021).mkv");
+        var again = await Upload("Dune (1984).mkv");
+
+        Assert.Equal(438631, (await _catalog.GetMovieAsync(recent.MovieId!.Value))!.TmdbId);
+        Assert.Equal(old.Id, again.MovieId);
     }
 
     private sealed class FakeTmdb : ITmdbApi

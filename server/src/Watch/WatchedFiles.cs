@@ -134,10 +134,14 @@ public class WatchedFiles(IDbContextFactory<CinegramDb> dbFactory, ITmdbLookup t
     /// <summary>
     /// Settles the row's identity on <paramref name="tmdbId"/> (fetching the TVDB id for series,
     /// which the destination folder is tagged with) and sets <paramref name="status"/>, confirmed
-    /// or corrected. Season and episode only change when given. Performs no file I/O.
+    /// or corrected. Season and episode only change when given. TMDB is asked for exactly
+    /// <paramref name="mediaType"/> ("movie", or "tv" or "series"), or for the guessed kind when
+    /// <paramref name="tmdbId"/> is the guess; otherwise the guessed kind is only tried first.
+    /// Performs no file I/O.
     /// </summary>
     public async Task<ResolveOutcome> ResolveAsync(
-        int id, int tmdbId, int? season, int? episode, string status, CancellationToken ct = default)
+        int id, int tmdbId, int? season, int? episode, string status, CancellationToken ct = default,
+        string? mediaType = null)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var row = await db.WatchedFiles.FirstOrDefaultAsync(w => w.Id == id, ct);
@@ -146,7 +150,11 @@ public class WatchedFiles(IDbContextFactory<CinegramDb> dbFactory, ITmdbLookup t
         TmdbTitle? title;
         try
         {
-            title = await tmdb.IdentifyByTmdbIdAsync(tmdbId, row.GuessMediaType, ct);
+            var exact = TmdbMediaType.Normalize(mediaType)
+                        ?? (tmdbId == row.GuessTmdbId ? TmdbMediaType.Normalize(row.GuessMediaType) : null);
+            title = exact is not null
+                ? await tmdb.GetAsync(exact, tmdbId, ct)
+                : await tmdb.IdentifyByTmdbIdAsync(tmdbId, row.GuessMediaType, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

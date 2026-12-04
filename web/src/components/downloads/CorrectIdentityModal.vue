@@ -67,6 +67,7 @@ const episodeInputId = useId()
 
 const step = ref<'search' | 'episode-select'>('search')
 const pendingTmdbId = ref(0)
+const pendingMediaType = ref<'movie' | 'tv'>('movie')
 const pendingTitle = ref('')
 const season = ref(props.targetRow?.guess_season ?? 1)
 const episode = ref<number | null>(props.targetRow?.guess_episode ?? null)
@@ -79,6 +80,7 @@ const selectResult = async (result: TmdbSearchResult) => {
   }
 
   pendingTmdbId.value = result.id
+  pendingMediaType.value = result.media_type
   pendingTitle.value = result.title
   if (result.media_type === 'tv') {
     step.value = 'episode-select'
@@ -92,7 +94,7 @@ const applyCorrection = async () => {
   if (!row) return
   saving.value = true
   try {
-    emit('corrected', await correctWatchedFile(row.id, pendingTmdbId.value, season.value, episode.value))
+    emit('corrected', await correctWatchedFile(row.id, pendingTmdbId.value, season.value, episode.value, pendingMediaType.value))
   } catch (err) {
     console.error(err)
     notify.error(`Failed to correct ${row.filename}.`)

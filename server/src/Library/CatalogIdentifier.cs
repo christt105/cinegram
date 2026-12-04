@@ -7,16 +7,17 @@ namespace Cinegram.Library;
 
 /// <summary>
 /// Links collections to the movie or series episode they hold, creating the movie, series, season
-/// and episode rows on the way. Identifying one collection also links the unidentified collections
-/// whose name parses to the same title and year.
+/// and episode rows on the way. A collection is identified by the name of its first file (its own
+/// name when it has none). Identifying one collection also links the unidentified collections
+/// whose file name parses to the same title and year.
 /// </summary>
 public class CatalogIdentifier(IDbContextFactory<CinegramDb> dbFactory, ITmdbLookup tmdb)
 {
     /// <summary>
-    /// With no <see cref="TmdbId"/> the title is guessed from the collection name, trying the
-    /// library first. An explicit <see cref="MediaType"/> is taken as given; otherwise the one the
-    /// name suggests is only tried first. <see cref="Season"/> and <see cref="Episode"/> override
-    /// the numbers read from the name.
+    /// With no <see cref="TmdbId"/> the title is guessed from the file name, trying the library
+    /// first. An explicit <see cref="MediaType"/> ("movie", or "tv" or "series") is taken as given;
+    /// otherwise the one the name suggests is only tried first. <see cref="Season"/> and
+    /// <see cref="Episode"/> override the numbers read from the name.
     /// </summary>
     public sealed record Request(int? TmdbId = null, string? MediaType = null, int? Season = null, int? Episode = null);
 
@@ -170,11 +171,13 @@ public class CatalogIdentifier(IDbContextFactory<CinegramDb> dbFactory, ITmdbLoo
 
     private async Task<bool> IdentifyAsync(CinegramDb db, Collection collection, Request request, CancellationToken ct)
     {
-        var parsed = ReleaseNameParser.Parse(collection.Name ?? "");
+        var name = await IdentityNameAsync(db, collection, ct);
+        var parsed = ReleaseNameParser.Parse(name);
+        request = request with { MediaType = TmdbMediaType.Normalize(request.MediaType) };
         object? target;
         try
         {
-            target = await ResolveAsync(db, collection, parsed, request, ct);
+            target = await ResolveAsync(db, parsed, name, request, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -184,7 +187,7 @@ public class CatalogIdentifier(IDbContextFactory<CinegramDb> dbFactory, ITmdbLoo
 
         if (target is null)
         {
-            Log.Warning($"[Catalog] No TMDB match for collection {collection.Id} ({collection.Name})");
+            Log.Warning($"[Catalog] No TMDB match for collection {collection.Id} ({name})");
             return false;
         }
 
@@ -192,7 +195,7 @@ public class CatalogIdentifier(IDbContextFactory<CinegramDb> dbFactory, ITmdbLoo
         var episode = request.Season is not null ? request.Episode : parsed.Episode;
         await LinkAsync(db, collection, target, season, episode, ct);
         await db.SaveChangesAsync(ct);
-        Log.Info($"[Catalog] Linked collection {collection.Id} ({collection.Name}) to {Describe(target)}");
+        Log.Info($"[Catalog] Linked collection {collection.Id} ({name}) to {Describe(target)}");
 
         await PropagateAsync(db, collection, target, parsed, ct);
         return true;
@@ -200,21 +203,23 @@ public class CatalogIdentifier(IDbContextFactory<CinegramDb> dbFactory, ITmdbLoo
 
     /// <summary>A <see cref="Movie"/> or <see cref="Series"/>, or null when nothing matches.</summary>
     private async Task<object?> ResolveAsync(
-        CinegramDb db, Collection collection, ParsedReleaseName parsed, Request request, CancellationToken ct)
+        CinegramDb db, ParsedReleaseName parsed, string name, Request request, CancellationToken ct)
     {
         TmdbTitle? title;
         if (request.TmdbId is { } tmdbId)
         {
-            title = request.MediaType is "movie" or "tv"
-                ? await tmdb.GetAsync(request.MediaType, tmdbId, ct)
+            title = request.MediaType is { } exact
+                ? await tmdb.GetAsync(exact, tmdbId, ct)
                 : await tmdb.IdentifyByTmdbIdAsync(tmdbId, parsed.Type, ct);
         }
         else
         {
-            var type = request.MediaType ?? parsed.Type;
-            if (type == "tv")
+            var year = parsed.Year;
+            if ((request.MediaType ?? parsed.Type) == "tv")
             {
-                var series = await db.Series.OrderBy(s => s.Id).FirstOrDefaultAsync(s => s.ManualTitle == parsed.CleanName, ct);
+                var series = await db.Series.OrderBy(s => s.Id)
+                    .FirstOrDefaultAsync(s => s.ManualTitle == parsed.CleanName
+                                              && (year == null || s.ReleaseYear == null || s.ReleaseYear == year), ct);
                 if (series is not null)
                 {
                     if (series is { TvdbId: null, TmdbId: { } seriesTmdbId })
@@ -224,11 +229,13 @@ public class CatalogIdentifier(IDbContextFactory<CinegramDb> dbFactory, ITmdbLoo
             }
             else
             {
-                var movie = await db.Movies.OrderBy(m => m.Id).FirstOrDefaultAsync(m => m.Title == parsed.CleanName, ct);
+                var movie = await db.Movies.OrderBy(m => m.Id)
+                    .FirstOrDefaultAsync(m => m.Title == parsed.CleanName
+                                              && (year == null || m.ReleaseYear == null || m.ReleaseYear == year), ct);
                 if (movie is not null) return movie;
             }
 
-            title = await tmdb.IdentifyByFilenameAsync(collection.Name ?? "", ct);
+            title = await tmdb.IdentifyByFilenameAsync(name, ct);
         }
 
         return title switch
@@ -239,6 +246,13 @@ public class CatalogIdentifier(IDbContextFactory<CinegramDb> dbFactory, ITmdbLoo
         };
     }
 
+    /// <summary>The first file's name, which keeps the whole title, or the collection's own name
+    /// when it has no files.</summary>
+    private static async Task<string> IdentityNameAsync(CinegramDb db, Collection collection, CancellationToken ct) =>
+        await db.Files.Where(f => f.CollectionId == collection.Id).OrderBy(f => f.Id)
+            .Select(f => f.Filename).FirstOrDefaultAsync(ct)
+        ?? collection.Name ?? "";
+
     /// <summary>
     /// Links the unidentified collections whose name parses to the same title (and year, when both
     /// have one) to <paramref name="target"/>, each with its own season and episode.
@@ -247,15 +261,16 @@ public class CatalogIdentifier(IDbContextFactory<CinegramDb> dbFactory, ITmdbLoo
     private static async Task PropagateAsync(
         CinegramDb db, Collection identified, object target, ParsedReleaseName? parsed, CancellationToken ct)
     {
-        parsed ??= ReleaseNameParser.Parse(identified.Name ?? "");
+        parsed ??= ReleaseNameParser.Parse(await IdentityNameAsync(db, identified, ct));
         var unidentified = await db.Collections
             .Where(c => c.Id != identified.Id && c.MovieId == null && c.SeasonId == null && c.EpisodeId == null)
             .OrderBy(c => c.Id)
+            .Select(c => new { Collection = c, File = c.Files.OrderBy(f => f.Id).Select(f => f.Filename).FirstOrDefault() })
             .ToListAsync(ct);
 
-        foreach (var sibling in unidentified)
+        foreach (var (sibling, file) in unidentified.Select(u => (u.Collection, u.File)))
         {
-            var own = ReleaseNameParser.Parse(sibling.Name ?? "");
+            var own = ReleaseNameParser.Parse(file ?? sibling.Name ?? "");
             if (own.CleanName != parsed.CleanName) continue;
             if (own.Year is not null && parsed.Year is not null && own.Year != parsed.Year) continue;
 
