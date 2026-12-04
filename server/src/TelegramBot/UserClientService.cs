@@ -133,7 +133,22 @@ public class UserClientService : IBotChatHistory, IDisposable
 
         var history = await _client!.Messages_GetHistory(_botPeer!, offset_id: offsetId, limit: limit)
             .WaitAsync(ct);
+        return ToPage(history);
+    }
 
+    /// <summary>Reads a page of the chat with the bot made of the messages sent before a moment.</summary>
+    public async Task<HistoryPage> GetPageBeforeDateAsync(DateTime beforeUtc, int limit, CancellationToken ct)
+    {
+        EnsureReady();
+
+        var history = await _client!.Messages_GetHistory(
+                _botPeer!, offset_date: DateTime.SpecifyKind(beforeUtc, DateTimeKind.Utc), limit: limit)
+            .WaitAsync(ct);
+        return ToPage(history);
+    }
+
+    private static HistoryPage ToPage(Messages_MessagesBase history)
+    {
         var messages = history.Messages;
         if (messages.Length == 0)
             return HistoryPage.Empty;

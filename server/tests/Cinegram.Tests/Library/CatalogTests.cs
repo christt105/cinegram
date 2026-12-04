@@ -70,6 +70,39 @@ public class CatalogTests : IAsyncLifetime
     private static TmdbTitle Show(int id, string name, string? date = null) =>
         new(id, "tv", Name: name, FirstAirDate: date, PosterPath: $"/s{id}.jpg", Overview: $"About {name}.");
 
+    [Fact]
+    public async Task A_new_file_without_an_account_message_signals_the_backfill_once()
+    {
+        var signal = new CountingSignal();
+        var catalog = new Catalog(_db, _identifier, signal);
+        DateTime date = new(2026, 10, 13, 8, 0, 0, DateTimeKind.Utc);
+
+        await catalog.AddFileAsync(new Catalog.FileUpload(8100, "a.mkv", 10, "video/x-matroska", date, DocumentId: 1));
+        await catalog.AddFileAsync(new Catalog.FileUpload(8100, "a.mkv", 10, "video/x-matroska", date, DocumentId: 1));
+        await catalog.AddFileAsync(new Catalog.FileUpload(8101, "a.mkv", 10, "video/x-matroska", date, DocumentId: 1));
+
+        Assert.Equal(1, signal.Count);
+    }
+
+    [Fact]
+    public async Task A_new_file_that_already_has_an_account_message_does_not_signal()
+    {
+        var signal = new CountingSignal();
+        var catalog = new Catalog(_db, _identifier, signal);
+
+        await catalog.AddFileAsync(new Catalog.FileUpload(
+            8200, "b.mkv", 10, "video/x-matroska", DateTime.UtcNow, UserMessageId: 55, DocumentId: 2));
+
+        Assert.Equal(0, signal.Count);
+    }
+
+    private sealed class CountingSignal : INewFileSignal
+    {
+        public int Count { get; private set; }
+
+        public void FileAdded() => Count++;
+    }
+
     private Task<Catalog.UploadOutcome> Upload(
         string filename, string mimeType = "video/x-matroska", int? messageId = null, long? documentId = null,
         int? userMessageId = null, int? tmdbId = null, string? fwdFromType = null, string? fwdFromId = null,
