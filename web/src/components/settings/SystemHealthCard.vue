@@ -1,7 +1,7 @@
 <template>
   <div class="glass-panel settings-card health-card">
     <div class="health-header">
-      <h3>Bot Status</h3>
+      <h2>Bot Status</h2>
       <span v-if="report" class="badge" :class="`tone-${verdictTone[report.status]}`">{{ verdictLabel[report.status] }}</span>
     </div>
 
@@ -149,7 +149,7 @@ onUnmounted(() => {
   gap: 1rem;
 }
 
-.health-header h3 {
+.health-header h2 {
   margin: 0;
 }
 

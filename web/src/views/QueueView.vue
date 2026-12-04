@@ -43,20 +43,20 @@
           <div v-for="task in uploads" :key="task.id" class="glass-panel task-card">
             <div class="task-info">
               <div class="task-titleblock">
-                <h4>{{ task.title || 'Unknown Media' }} ({{ task.year || '' }})</h4>
+                <h3>{{ task.title || 'Unknown Media' }} ({{ task.year || '' }})</h3>
                 <span class="task-direction label-caps">Jellyfin &rarr; Telegram</span>
               </div>
               <div style="display:flex; gap:0.5rem; align-items:center;">
                 <span class="badge" :class="task.status">{{ task.status }}</span>
-                <button v-if="task.status === 'failed'" @click="retryUpload(task.id)" class="glass-button success btn-sm icon-only" title="Retry" style="background: rgba(16, 185, 129, 0.15); border-color: rgba(16, 185, 129, 0.35); color: #a7f3d0; display: inline-flex; align-items: center; justify-content: center; padding: 4px;">
+                <button v-if="task.status === 'failed'" @click="retryUpload(task.id)" class="glass-button success btn-sm icon-only" title="Retry" :aria-label="`Retry upload of ${uploadLabel(task)}`" style="background: rgba(16, 185, 129, 0.15); border-color: rgba(16, 185, 129, 0.35); color: #a7f3d0; display: inline-flex; align-items: center; justify-content: center; padding: 4px;">
                   <RefreshCw :size="14" />
                 </button>
-                <button @click="cancelUpload(task.id)" class="glass-button danger btn-sm icon-only" title="Cancel">
+                <button @click="cancelUpload(task.id)" class="glass-button danger btn-sm icon-only" title="Cancel" :aria-label="`Cancel upload of ${uploadLabel(task)}`">
                   <X :size="14" />
                 </button>
               </div>
             </div>
-            <div class="progress-bar-container">
+            <div class="progress-bar-container" role="progressbar" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="task.progress || 0" :aria-label="`Upload of ${uploadLabel(task)}`">
               <div class="progress-bar" :style="{ width: (task.progress || 0) + '%' }"></div>
             </div>
             <div class="task-meta">
@@ -77,21 +77,21 @@
           <div v-for="task in downloads" :key="task.id" class="glass-panel task-card">
             <div class="task-info">
               <div class="task-titleblock">
-                <h4>{{ task.title || 'Collection ID: ' + task.collection_id }}</h4>
+                <h3>{{ task.title || 'Collection ID: ' + task.collection_id }}</h3>
                 <span v-if="task.version" class="task-version">{{ task.version }}</span>
                 <span class="task-direction label-caps">Telegram &rarr; Jellyfin</span>
               </div>
               <div style="display:flex; gap:0.5rem; align-items:center;">
                 <span class="badge" :class="task.status">{{ task.status }}</span>
-                <button v-if="task.status === 'failed'" @click="retryDownload(task.id)" class="glass-button success btn-sm icon-only" title="Retry" style="background: rgba(16, 185, 129, 0.15); border-color: rgba(16, 185, 129, 0.35); color: #a7f3d0; display: inline-flex; align-items: center; justify-content: center; padding: 4px;">
+                <button v-if="task.status === 'failed'" @click="retryDownload(task.id)" class="glass-button success btn-sm icon-only" title="Retry" :aria-label="`Retry download of ${downloadLabel(task)}`" style="background: rgba(16, 185, 129, 0.15); border-color: rgba(16, 185, 129, 0.35); color: #a7f3d0; display: inline-flex; align-items: center; justify-content: center; padding: 4px;">
                   <RefreshCw :size="14" />
                 </button>
-                <button @click="cancelDownload(task.id)" class="glass-button danger btn-sm icon-only" title="Cancel">
+                <button @click="cancelDownload(task.id)" class="glass-button danger btn-sm icon-only" title="Cancel" :aria-label="`Cancel download of ${downloadLabel(task)}`">
                   <X :size="14" />
                 </button>
               </div>
             </div>
-            <div class="progress-bar-container">
+            <div class="progress-bar-container" role="progressbar" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="task.progress || 0" :aria-label="`Download of ${downloadLabel(task)}`">
               <div class="progress-bar" :style="{ width: (task.progress || 0) + '%' }"></div>
             </div>
             <div class="task-meta">
@@ -138,6 +138,12 @@ const failedCount = computed(() =>
   downloads.value.filter(t => t.status === 'failed').length
 );
 let pollInterval: any = null;
+
+const uploadLabel = (task: UploadTask) => task.year ? `${task.title || 'Unknown Media'} (${task.year})` : task.title || 'Unknown Media';
+const downloadLabel = (task: DownloadTask) => {
+  const name = task.title || `collection ${task.collection_id}`;
+  return task.version ? `${name} (${task.version})` : name;
+};
 import { apiUrl } from '../config';
 
 const fetchQueues = async () => {
@@ -322,7 +328,7 @@ onUnmounted(() => {
   align-items: flex-start;
 }
 
-.task-info h4 {
+.task-info h3 {
   margin: 0;
   font-size: 1rem;
   color: var(--text-primary);
