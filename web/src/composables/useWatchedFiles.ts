@@ -91,3 +91,47 @@ export const guessLabel = (row: WatchedFile) => {
   if (row.guess_episode == null) return `${title} S${pad(row.guess_season)} (season pack)`
   return `${title} S${pad(row.guess_season)}E${pad(row.guess_episode)}`
 }
+
+const SOURCE_LABELS: Record<string, string> = {
+  filename: 'from the file name',
+  folder: 'from the folder name',
+  tmdb: 'TMDB title search',
+}
+
+/** Where the guess of a watched file came from, in words. */
+export const guessSourceLabel = (source: string | null | undefined) =>
+  source ? SOURCE_LABELS[source] ?? source : 'no guess yet'
+
+/** What the confidence of a guess means for its source. */
+export const confidenceExplanation = (row: WatchedFile) => {
+  const percent = Math.round(row.confidence * 100)
+  if (!row.guess_tmdb_id) return 'No TMDB title matched the file name. Correct it by hand.'
+  if (row.guess_source === 'filename' && row.confidence >= 1) {
+    return 'Certain: the file name carries a TMDB id tag, or the identity was set by hand.'
+  }
+  if (row.guess_source === 'tmdb') {
+    return `${percent}% similarity between the title parsed from the file name and the TMDB title. Check it before confirming when it is below 80%.`
+  }
+  return `${percent}% confidence in the guess.`
+}
+
+/**
+ * Finds the library page of the title a watched file was identified as: its Jellyfin page, where
+ * a moved file lands, or else its Telegram page; null when the library has neither.
+ */
+export function libraryLinker(
+  jellyfinItems: readonly any[] | undefined,
+  telegramMovies: readonly any[] | undefined,
+  telegramSeries: readonly any[] | undefined,
+) {
+  const pages = new Map<string, string>()
+  for (const t of telegramMovies || []) if (t.tmdb_id != null) pages.set(`movie:${t.tmdb_id}`, `/item/movies/${t.id}`)
+  for (const t of telegramSeries || []) if (t.tmdb_id != null) pages.set(`tv:${t.tmdb_id}`, `/item/series/${t.id}`)
+  for (const j of jellyfinItems || []) {
+    if (j.tmdbId == null) continue
+    const movie = j.type === 'movie'
+    pages.set(`${movie ? 'movie' : 'tv'}:${j.tmdbId}`, `/jellyfin/${movie ? 'movies' : 'series'}/${j.id}`)
+  }
+  return (row: { guess_tmdb_id?: number | null; guess_media_type?: string | null }) =>
+    row.guess_tmdb_id != null && row.guess_media_type ? pages.get(`${row.guess_media_type}:${row.guess_tmdb_id}`) ?? null : null
+}

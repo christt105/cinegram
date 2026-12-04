@@ -22,15 +22,19 @@
               title="Open on TMDB"
               @click.stop
             >
-              <ExternalLink :size="12" />
+              <ExternalLink :size="12" aria-hidden="true" />
               TMDB
             </a>
+            <router-link v-if="libraryLink" :to="libraryLink" class="tmdb-link" :aria-label="`Open in library: ${row.guess_title}`">
+              <Library :size="12" aria-hidden="true" />
+              Open in library
+            </router-link>
           </span>
         </div>
       </div>
       <div class="task-badges">
         <span class="badge confidence" :class="confidenceClass">
-          {{ Math.round(row.confidence * 100) }}%
+          {{ Math.round(row.confidence * 100) }}% confidence
         </span>
         <span class="badge" :class="row.status">{{ row.status }}</span>
       </div>
@@ -52,9 +56,24 @@
       </button>
     </div>
 
+    <p v-if="pending" class="guess-explanation">
+      <span class="guess-source">Guessed {{ guessSourceLabel(row.guess_source) }}.</span>
+      {{ confidenceExplanation(row) }}
+    </p>
+
     <div class="task-meta">
-      <span>{{ row.path }}</span>
-      <span>{{ formatBytes(row.filesize) }}</span>
+      <span v-if="row.path !== row.filename" class="task-path">{{ row.path }}</span>
+      <span class="task-dates">
+        <span>
+          {{ pending ? 'Waiting' : 'Detected' }}
+          <time :datetime="row.first_seen_at" :title="formatDate(row.first_seen_at)">{{ pending ? formatSince(row.first_seen_at) : formatAgo(row.first_seen_at) }}</time>
+          ({{ formatDate(row.first_seen_at) }})
+        </span>
+        <span v-if="row.notified_at">
+          Notified <time :datetime="row.notified_at">{{ formatDate(row.notified_at) }}</time>
+        </span>
+      </span>
+      <span class="task-size">{{ formatBytes(row.filesize) }}</span>
     </div>
 
     <div v-if="row.status === 'removed'" class="removed-msg">
@@ -71,16 +90,18 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Check, Edit3, ExternalLink } from 'lucide-vue-next'
+import { Check, Edit3, ExternalLink, Library } from 'lucide-vue-next'
 import type { WatchedFile } from '../../api/cinegram'
-import { guessLabel } from '../../composables/useWatchedFiles'
-import { formatBytes } from '../../utils/format'
+import { confidenceExplanation, guessLabel, guessSourceLabel } from '../../composables/useWatchedFiles'
+import { formatAgo, formatBytes, formatDate, formatSince } from '../../utils/format'
 
 const props = defineProps<{
   row: WatchedFile
   pending: boolean
   selected: boolean
   busy: boolean
+  /** The library page of the title the file was identified as. */
+  libraryLink?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -193,8 +214,35 @@ const confidenceClass = computed(() => {
   color: var(--text-secondary);
 }
 
-.task-meta span:first-child {
+.task-meta {
+  flex-wrap: wrap;
+}
+
+.task-path {
+  flex-basis: 100%;
   word-break: break-all;
+}
+
+.task-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+
+.task-size {
+  margin-left: auto;
+}
+
+.guess-explanation {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--on-surface-variant);
+}
+
+.guess-source {
+  color: var(--on-surface);
+  font-weight: 600;
 }
 
 .badge {
@@ -228,11 +276,9 @@ const confidenceClass = computed(() => {
 }
 
 .moved-msg {
-  font-size: 0.8rem;
-  color: var(--success);
-  background: rgba(34, 197, 94, 0.08);
-  padding: 8px;
-  border-radius: 4px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .error-msg {

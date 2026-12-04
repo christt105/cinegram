@@ -42,7 +42,7 @@
 
 <script setup lang="ts">
 import { ref, useId } from 'vue'
-import { correctWatchedFile, type WatchedFile } from '../../api/cinegram'
+import { correctWatchedFile, type WatchedFile, type WatchedFileResolution } from '../../api/cinegram'
 import type { TmdbSearchResult } from '../../composables/useTmdbSearch'
 import BaseModal from '../BaseModal.vue'
 import TmdbSearchPanel from '../tmdb/TmdbSearchPanel.vue'
@@ -58,7 +58,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: []
-  corrected: []
+  corrected: [resolution: WatchedFileResolution]
   'batch-select': [result: TmdbSearchResult]
 }>()
 
@@ -92,8 +92,7 @@ const applyCorrection = async () => {
   if (!row) return
   saving.value = true
   try {
-    await correctWatchedFile(row.id, pendingTmdbId.value, season.value, episode.value)
-    emit('corrected')
+    emit('corrected', await correctWatchedFile(row.id, pendingTmdbId.value, season.value, episode.value))
   } catch (err) {
     console.error(err)
     notify.error(`Failed to correct ${row.filename}.`)
