@@ -118,7 +118,8 @@ const jellyfinHdr = (video: any): string | null => {
 /** A Jellyfin `MediaSource` with its `MediaStreams`. */
 export function versionFromJellyfin(source: any, fallbackName = 'Version'): VersionModel {
   const fileName = fileNameOf(source?.Path)
-  const version = emptyVersion(source?.Name || fileName || fallbackName)
+  const name: string = source?.Name || ''
+  const version = emptyVersion((/\p{L}/u.test(name) ? name : '') || fileName || name || fallbackName)
   const streams: any[] = source?.MediaStreams || []
   const video = streams.find(s => s.Type === 'Video')
   version.fileName = fileName

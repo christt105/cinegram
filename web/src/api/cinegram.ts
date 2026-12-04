@@ -346,6 +346,9 @@ export interface DownloadTaskRow {
   series_id: number | null;
   season_number: number | null;
   episode_number: number | null;
+  /** The TMDB id of the movie or series, for its title page. */
+  tmdb_id: number | null;
+  title_media_type: 'movie' | 'tv' | null;
 }
 
 /** An upload task as `/uploads/queue` and `/tasks/uploads` list it. */
