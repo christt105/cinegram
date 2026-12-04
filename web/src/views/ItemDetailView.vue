@@ -1,10 +1,7 @@
 <template>
-  <div class="item-detail-page">
+  <div class="item-detail-page" :class="{ selecting: selectingCollectionId !== null }">
     <div class="header-nav">
-      <button @click="$router.back()" class="glass-button">
-        &larr; Back
-      </button>
-      <div style="flex-grow:1"></div>
+      <BackButton :fallback="type === 'series' ? '/series' : '/movies'" />
     </div>
 
     <div v-if="isLoading" class="loading-state">Loading...</div>
@@ -14,6 +11,7 @@
         :type="type"
         :jellyfin-item-id="jellyfinItemId"
         :matching-with-jellyfin="matchingWithJellyfin"
+        :compact="isPhone"
         @reidentify="showingReidentifyModal = true"
         @match-jellyfin="matchWithJellyfin"
         @change-poster="showingPosterModal = true"
@@ -63,6 +61,11 @@
             @changed="fetchItem"
           />
         </div>
+
+        <section v-if="isPhone && item.overview" class="item-about">
+          <h2>About</h2>
+          <p>{{ item.overview }}</p>
+        </section>
       </div>
     </div>
 
@@ -144,6 +147,8 @@ import { fetchMetadataVocabulary, type MetadataVocabulary, type TelegramCollecti
 import { useCatalogItem } from '../composables/useCatalogItem'
 import { useFileSelection } from '../composables/useFileSelection'
 import { provideDownloadActivity } from '../composables/useDownloadActivity'
+import { useIsPhone } from '../composables/useIsPhone'
+import BackButton from '../components/BackButton.vue'
 import ItemHero from '../components/item-detail/ItemHero.vue'
 import CollectionCard from '../components/item-detail/CollectionCard.vue'
 import SeasonSection from '../components/item-detail/SeasonSection.vue'
@@ -163,6 +168,8 @@ const props = defineProps<{
 }>()
 
 provideDownloadActivity()
+
+const isPhone = useIsPhone()
 
 const {
   item,
@@ -262,6 +269,16 @@ onMounted(() => {
   letter-spacing: -0.01em;
   margin-bottom: 1rem;
 }
+.item-detail-page.selecting {
+  padding-bottom: 7rem;
+}
+.item-about {
+  margin-top: 2rem;
+}
+.item-about p {
+  color: #d1d5db;
+  line-height: 1.6;
+}
 .collection-list {
   display: flex;
   flex-direction: column;
@@ -270,8 +287,14 @@ onMounted(() => {
 
 @media (max-width: 768px) {
   .item-detail-page {
-    padding: 1rem;
-    overflow-x: hidden;
+    padding: 0.25rem 0 1rem;
+    overflow-x: clip;
+  }
+  .item-detail-page.selecting {
+    padding-bottom: 11rem;
+  }
+  .header-nav {
+    margin-bottom: 0.75rem;
   }
 }
 </style>

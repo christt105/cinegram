@@ -229,5 +229,8 @@ const confirmingDownload = ref(false)
   .episode-list {
     grid-template-columns: 1fr;
   }
+  .season-bar .glass-button {
+    min-height: 44px;
+  }
 }
 </style>

@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-    <div ref="overlay" class="modal-overlay" @mousedown.self="pressedOnBackdrop = true" @click.self="closeFromBackdrop">
+    <div ref="overlay" class="modal-overlay" :class="{ sheet }" @mousedown.self="pressedOnBackdrop = true" @click.self="closeFromBackdrop">
       <div ref="panel" class="modal-panel" :role="role" aria-modal="true" :aria-labelledby="titleId" :aria-describedby="describedby ?? undefined" :style="{ maxWidth }" @mousedown="pressedOnBackdrop = false">
         <div class="modal-header">
           <div>
@@ -63,11 +63,14 @@ withDefaults(defineProps<{
   role?: 'dialog' | 'alertdialog'
   /** Id of the element that describes the dialog. */
   describedby?: string | null
+  /** On phones, slide up from the bottom edge as a sheet. */
+  sheet?: boolean
 }>(), {
   subtitle: null,
   maxWidth: '600px',
   role: 'dialog',
-  describedby: null
+  describedby: null,
+  sheet: false
 })
 
 const emit = defineEmits<{
@@ -219,5 +222,32 @@ onBeforeUnmount(() => {
   gap: 0.75rem;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   padding-top: 0.75rem;
+}
+
+@media (max-width: 768px) {
+  .modal-overlay.sheet {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .modal-overlay.sheet .modal-panel {
+    max-width: none !important;
+    max-height: 90vh;
+    border-radius: 16px 16px 0 0;
+    border-bottom: none;
+    padding-bottom: calc(1.5rem + env(safe-area-inset-bottom));
+    overflow-y: auto;
+  }
+
+  .modal-overlay.sheet .modal-close {
+    width: 44px;
+    height: 44px;
+  }
+
+  .modal-overlay.sheet .modal-footer .glass-button {
+    min-height: 44px;
+    flex: 1 1 0;
+    justify-content: center;
+  }
 }
 </style>

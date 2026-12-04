@@ -15,7 +15,7 @@
         {{ badge.text }}
       </div>
 
-      <span class="type-chip label-caps" aria-hidden="true">{{ media.type }}</span>
+      <span v-if="showType" class="type-chip label-caps" aria-hidden="true">{{ media.type }}</span>
 
       <div class="media-overlay" aria-hidden="true">
         <span class="overlay-btn label-caps">
@@ -77,9 +77,11 @@ interface UIMedia extends Media {
 
 const props = withDefaults(defineProps<{
   media: UIMedia,
-  telegramView?: boolean
+  telegramView?: boolean,
+  showType?: boolean
 }>(), {
-  telegramView: false
+  telegramView: false,
+  showType: false
 });
 
 defineEmits(['delete', 'download-all', 'download-season', 'download-episode', 'upload']);
@@ -207,7 +209,7 @@ const statusText = computed(() => {
   padding: 3px 7px;
   border-radius: var(--r-sm);
   font-family: 'Geist', 'Inter', sans-serif;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -257,7 +259,7 @@ const statusText = computed(() => {
   left: 8px;
   padding: 3px 7px;
   border-radius: var(--r-sm);
-  font-size: 10px;
+  font-size: 12px;
   background: rgba(14, 14, 14, 0.65);
   color: var(--secondary);
   backdrop-filter: blur(8px);
@@ -325,7 +327,7 @@ const statusText = computed(() => {
 
 .media-quality {
   color: var(--tertiary);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .media-copy span {
@@ -354,7 +356,7 @@ const statusText = computed(() => {
   border-radius: var(--r-lg);
   border: 1px solid var(--outline-variant);
   color: var(--secondary);
-  font-size: 11px;
+  font-size: 12px;
   text-decoration: none;
 }
 

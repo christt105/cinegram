@@ -1,8 +1,8 @@
 <template>
   <Transition name="slide-up">
-    <div v-if="open" class="selection-bar">
+    <div v-if="open" class="selection-bar" role="region" aria-label="File selection">
       <span class="selection-count">{{ selectedCount }} selected</span>
-      <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+      <div class="selection-actions">
         <button @click="emit('delete')" class="glass-button danger btn-sm" :disabled="selectedCount === 0">
           <Trash2 :size="14" /> Delete
         </button>
@@ -57,6 +57,16 @@ const emit = defineEmits<{
   white-space: nowrap;
 }
 
+.selection-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.selection-actions .btn-sm {
+  margin-left: 0;
+}
+
 .selection-count {
   font-weight: 600;
   color: #fff;
@@ -70,5 +80,34 @@ const emit = defineEmits<{
 .slide-up-enter-from, .slide-up-leave-to {
   opacity: 0;
   transform: translateX(-50%) translateY(12px);
+}
+
+@media (max-width: 768px) {
+  .selection-bar {
+    left: 8px;
+    right: 8px;
+    bottom: calc(var(--phone-nav-height) + env(safe-area-inset-bottom) + 8px);
+    transform: none;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    white-space: normal;
+  }
+
+  .selection-actions .glass-button {
+    flex: 1 1 auto;
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  .slide-up-enter-from, .slide-up-leave-to {
+    transform: translateY(12px);
+  }
+}
+</style>
+<style>
+body:has(.selection-bar) .scroll-to-top-btn {
+  display: none;
 }
 </style>

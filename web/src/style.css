@@ -15,6 +15,7 @@
 }
 
 :root {
+  --phone-nav-height: 72px;
   /* Surfaces (Cinema Dark tonal layers) */
   --surface: #131313;
   --surface-container-lowest: #0e0e0e;

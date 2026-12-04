@@ -20,7 +20,7 @@
         </router-link>
         <router-link to="/telegram" class="nav-item" active-class="active">
           <span class="nav-icon"><Send :size="20" aria-hidden="true" /></span>
-          <span class="nav-text">Telegram Library</span>
+          <span class="nav-text">Telegram<span class="nav-text-long"> Library</span></span>
         </router-link>
         <router-link to="/queue" class="nav-item" active-class="active">
           <span class="nav-icon">
@@ -37,7 +37,7 @@
           <span class="nav-text">Downloads<span v-if="pendingDownloads" class="sr-only">, {{ pendingDownloads }} pending</span></span>
           <span v-if="pendingDownloads" class="nav-count" aria-hidden="true">{{ pendingDownloads }}</span>
         </router-link>
-        <router-link to="/system" class="nav-item" active-class="active">
+        <router-link to="/system" class="nav-item nav-system" active-class="active">
           <span class="nav-icon">
             <Activity :size="20" aria-hidden="true" />
             <span v-if="verdict" class="nav-marker nav-verdict" :class="`tone-${verdict.tone}`" aria-hidden="true"></span>
@@ -64,11 +64,16 @@
     </aside>
 
     <main class="main-content" ref="mainContent">
-      <header class="header" v-if="isMediaRoute">
-        <div class="search-bar" role="search">
+      <header class="header" :class="{ 'header-phone-only': !isMediaRoute }">
+        <div v-if="isMediaRoute" class="search-bar" role="search">
           <Search :size="18" class="search-icon" aria-hidden="true" />
           <input type="text" v-model="searchQuery" placeholder="Search for movies, series..." aria-label="Search titles" />
         </div>
+        <router-link to="/system" class="system-shortcut" active-class="active" :aria-label="`System${systemExtra}`">
+          <Activity :size="22" aria-hidden="true" />
+          <span v-if="verdict" class="nav-marker" :class="`tone-${verdict.tone}`" aria-hidden="true"></span>
+          <span v-if="anomalies" class="nav-count" aria-hidden="true">{{ anomalies }}</span>
+        </router-link>
       </header>
 
       <router-view
@@ -355,6 +360,7 @@ onMounted(() => {
 
 /* Main Content */
 .main-content {
+  position: relative;
   flex-grow: 1;
   padding: var(--sp-md) var(--sp-lg);
   display: flex;
@@ -370,6 +376,11 @@ onMounted(() => {
   align-items: center;
   margin-bottom: var(--sp-lg);
   gap: var(--sp-md);
+}
+
+.header-phone-only,
+.system-shortcut {
+  display: none;
 }
 
 .search-bar {
@@ -546,8 +557,8 @@ onMounted(() => {
     bottom: 0;
     left: 0;
     width: 100%;
-    height: 72px;
-    padding: 0 12px;
+    height: calc(var(--phone-nav-height) + env(safe-area-inset-bottom));
+    padding: 0 8px env(safe-area-inset-bottom);
     flex-direction: row;
     justify-content: space-around;
     align-items: center;
@@ -580,8 +591,14 @@ onMounted(() => {
   }
 
   .nav-item .nav-text {
-    font-size: 0.62rem;
+    font-size: 0.75rem;
     display: block;
+    white-space: nowrap;
+  }
+
+  .nav-text-long,
+  .nav-system {
+    display: none;
   }
 
   .nav-count {
@@ -612,12 +629,49 @@ onMounted(() => {
 
   .main-content {
     padding: var(--sp-sm);
-    padding-bottom: 90px;
+    padding-bottom: calc(var(--phone-nav-height) + env(safe-area-inset-bottom) + 18px);
   }
 
   .header {
     flex-direction: row;
-    margin-bottom: var(--sp-md);
+    margin-bottom: var(--sp-sm);
+    gap: 12px;
+  }
+
+  .header-phone-only {
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  .system-shortcut {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--r-full);
+    border: 1px solid var(--outline-variant);
+    background: var(--surface-container-lowest);
+    color: var(--on-surface-variant);
+  }
+
+  .system-shortcut.active {
+    color: var(--primary);
+    border-color: var(--primary);
+  }
+
+  .system-shortcut .nav-marker {
+    top: 4px;
+    left: 4px;
+    right: auto;
+  }
+
+  .system-shortcut .nav-count {
+    top: -4px;
+    left: auto;
+    right: -6px;
   }
 
   .search-bar {
@@ -628,14 +682,6 @@ onMounted(() => {
     flex-direction: column;
     align-items: flex-start;
     gap: 16px;
-  }
-
-  .filters {
-    width: 100%;
-    overflow-x: auto;
-    padding-bottom: 8px;
-    white-space: nowrap;
-    gap: 12px;
   }
 
   .media-grid {
