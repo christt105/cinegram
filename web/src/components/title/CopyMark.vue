@@ -8,13 +8,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { CheckCircle, CircleDashed, CircleSlash } from 'lucide-vue-next'
-import type { UploadedFileCheck } from '../../api/titles'
+import { PAIRED_MATCHES, type UploadedFileCheck } from '../../api/titles'
 
-/** Whether a Jellyfin file has a copy on Telegram: by name and size, likely (same size, other name) or none. */
+/**
+ * Whether a Jellyfin file has a copy on Telegram: paired with a collection by path, name or size in the same episode,
+ * likely (the same size elsewhere in the title) or none.
+ */
 const props = defineProps<{ check: UploadedFileCheck | null | undefined }>()
 
 const state = computed(() => {
-  if (props.check?.uploaded) return { text: 'On Telegram', tone: 'copied', icon: CheckCircle }
+  const match = props.check?.match
+  if (props.check?.uploaded || (match && PAIRED_MATCHES.includes(match))) return { text: 'On Telegram', tone: 'copied', icon: CheckCircle }
   if (props.check?.size_match) return { text: 'Likely on Telegram (same size)', tone: 'likely', icon: CircleDashed }
   return { text: 'No copy', tone: 'none', icon: CircleSlash }
 })

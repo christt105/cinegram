@@ -1,12 +1,25 @@
 <template>
   <VersionCard :version="version" :force-open="selecting">
     <template #badges>
+      <CopyMark v-if="jellyfinSource" :check="check" />
       <span class="state-chip">{{ partsLabel }}</span>
       <span v-if="copyDay" class="state-chip">Copy {{ copyDay }}</span>
-      <span v-if="collection.local_path" class="state-chip on-disk" :title="collection.local_path">
-        <HardDriveDownload :size="12" aria-hidden="true" /> On disk
-      </span>
+      <DiskChip :collection="collection" />
       <TransferChip :collection-id="collection.id" />
+    </template>
+    <template v-if="jellyfinSource" #lines>
+      <ul class="pair-lines">
+        <li>
+          <MonitorPlay :size="14" class="jf-icon" aria-hidden="true" />
+          <span class="line-label">In Jellyfin</span>
+          <span class="line-text">{{ jellyfinFileName }}</span>
+        </li>
+        <li>
+          <Send :size="14" class="tg-icon" aria-hidden="true" />
+          <span class="line-label">On Telegram</span>
+          <span class="line-text">{{ collection.name || 'Unnamed collection' }}<template v-if="telegramSize"> · {{ telegramSize }}</template></span>
+        </li>
+      </ul>
     </template>
     <template #actions>
       <button v-if="selecting" type="button" class="glass-button select-active" @click="emit('toggle-select')">
@@ -41,28 +54,39 @@
           </li>
         </ul>
       </div>
-      <p v-if="collection.local_path" class="local-path">On disk: {{ collection.local_path }}</p>
+      <p v-if="collection.local_path" class="local-path" :class="{ missing: !collection.local_exists }">
+        {{ collection.local_exists ? 'On disk' : 'Missing on disk' }}: {{ collection.local_path }}
+      </p>
     </template>
   </VersionCard>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { DownloadCloud, Edit3, FileSearch, HardDrive, HardDriveDownload, ListChecks, Search, Send, Trash2 } from 'lucide-vue-next'
+import { DownloadCloud, Edit3, FileSearch, HardDrive, ListChecks, MonitorPlay, Search, Send, Trash2 } from 'lucide-vue-next'
 import type { TelegramCollection } from '../../api/cinegram'
-import { versionFromCollection } from '../../utils/versions'
+import type { UploadedFileCheck } from '../../api/titles'
+import { versionFromCollection, versionFromJellyfin } from '../../utils/versions'
 import { formatDate, formatDay, formatSize } from '../../utils/format'
 import { useCollectionActions } from '../../composables/useCollectionActions'
 import VersionCard from './VersionCard.vue'
+import CopyMark from './CopyMark.vue'
+import DiskChip from './DiskChip.vue'
 import TransferChip from '../item-detail/TransferChip.vue'
 import ActionMenu from '../menu/ActionMenu.vue'
 import type { MenuItem } from '../menu/menuItem'
 
-/** A Telegram collection of a movie as a version card, with Download first and the rest in "More". */
+/**
+ * A Telegram collection of a movie as a version card, with Download first and the rest in "More". With
+ * `jellyfinSource` it is also the Jellyfin version paired with it: the card shows that file's technical details.
+ */
 const props = defineProps<{
   collection: TelegramCollection
   selecting: boolean
   selectedFileIds: number[]
+  /** The Jellyfin media source paired with the collection. */
+  jellyfinSource?: any
+  check?: UploadedFileCheck | null
 }>()
 
 const emit = defineEmits<{
@@ -78,7 +102,15 @@ const emit = defineEmits<{
 const { sendingPreview, deletingLocalCopy, sendCollectionPreview, deleteLocalCopy, deleteCollection } =
   useCollectionActions(() => emit('changed'))
 
-const version = computed(() => versionFromCollection(props.collection))
+const version = computed(() =>
+  props.jellyfinSource ? versionFromJellyfin(props.jellyfinSource) : versionFromCollection(props.collection))
+
+const jellyfinFileName = computed(() => String(props.jellyfinSource?.Path ?? '').split(/[\\/]/).pop() || version.value.name)
+
+const telegramSize = computed(() => {
+  const bytes = (props.collection.files || []).reduce((sum, f) => sum + (f.filesize || 0), 0)
+  return bytes ? formatSize(bytes) : null
+})
 
 const partsLabel = computed(() => {
   const n = props.collection.files?.length ?? 0
@@ -119,9 +151,39 @@ const menuItems = computed((): MenuItem[] => {
   background: rgba(34, 197, 94, 0.12);
   color: #7ee2a8;
 }
-.state-chip.on-disk {
-  background: rgba(74, 222, 128, 0.14);
-  color: #4ade80;
+.pair-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+}
+.pair-lines li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  min-width: 0;
+}
+.pair-lines svg {
+  flex-shrink: 0;
+  align-self: center;
+}
+.line-label {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+.line-text {
+  min-width: 0;
+  color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
+}
+.jf-icon {
+  color: var(--jellyfin-blue);
+}
+.tg-icon {
+  color: var(--on-surface-variant);
 }
 .select-active {
   background: rgba(74, 222, 128, 0.14);
@@ -169,6 +231,9 @@ const menuItems = computed((): MenuItem[] => {
   font-size: 0.8rem;
   color: #4ade80;
   overflow-wrap: anywhere;
+}
+.local-path.missing {
+  color: var(--warning);
 }
 
 @media (max-width: 768px) {

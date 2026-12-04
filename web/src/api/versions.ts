@@ -7,7 +7,10 @@ export interface VersionCollection {
   name: string | null
   size_bytes: number
   duplicate: boolean
+  /** Its local path is a file on disk. */
   on_disk: boolean
+  /** It has a local path, but nothing is there. */
+  local_missing: boolean
 }
 
 /** One version of a season: collections sharing quality, codec and languages, the same notes, or one season pack. */
