@@ -10,6 +10,7 @@ using Cinegram.Library;
 using Cinegram.TelegramBot;
 using Cinegram.TelegramBot.Commands;
 using Cinegram.TelegramBot.Handlers;
+using Cinegram.Titles;
 using Cinegram.Tmdb;
 using Cinegram.Transfers;
 using Cinegram.Versions;
@@ -55,6 +56,7 @@ public static class CinegramServices
         services.AddSingleton(sp => new JellyfinSeriesDirectory(sp.GetService<IJellyfinClient>()));
         services.AddSingleton<TransferListing>();
         services.AddSingleton(sp => new CoverageReport(sp.GetRequiredService<Catalog>(), sp.GetService<IJellyfinClient>()));
+        services.AddTitles(settings.Jellyfin);
         services.AddHostedService<StartupChecks>();
         return services;
     }
