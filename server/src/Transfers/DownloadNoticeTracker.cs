@@ -11,7 +11,10 @@ public sealed class DownloadNoticeTracker
     private readonly object _gate = new();
     private readonly Dictionary<SeasonGroupKey, SeasonGroup> _groups = new();
 
-    /// <summary>Registers a claimed task, joining the active group of its season when there is one.</summary>
+    /// <summary>
+    /// Registers a claimed task, joining the active group of its season when there is one. A retried
+    /// task that already failed in that group takes its own place back instead of adding one.
+    /// </summary>
     public void Register(DownloadJob job)
     {
         if (!IsEpisode(job)) return;
@@ -19,6 +22,11 @@ public sealed class DownloadNoticeTracker
         {
             var group = GetOrAdd(KeyOf(job));
             if (!group.Pending.Add(job.TaskId)) return;
+            if (group.FailedTasks.Remove(job.TaskId))
+            {
+                group.Failed--;
+                return;
+            }
             group.Total++;
             group.Registered++;
         }
@@ -63,6 +71,7 @@ public sealed class DownloadNoticeTracker
             var key = KeyOf(job);
             var group = Resolve(key, job);
             group.Failed++;
+            group.FailedTasks.Add(job.TaskId);
             Finish(key, group, job, notices);
         }
         return notices;

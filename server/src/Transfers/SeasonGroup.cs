@@ -10,4 +10,5 @@ internal sealed class SeasonGroup
     public long Bytes { get; set; }
     public int? ProgressMessageId { get; set; }
     public HashSet<int> Pending { get; } = new();
+    public HashSet<int> FailedTasks { get; } = new();
 }

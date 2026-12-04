@@ -183,6 +183,22 @@ public class DownloadNotifierTests
     }
 
     [Fact]
+    public async Task FailedEpisodeRetriedWhileTheGroupIsActive_IsCountedOnce()
+    {
+        var jobs = new[] { Episode(1, 1), Episode(2, 2), Episode(3, 3) };
+        foreach (var j in jobs) _notifier.Claimed(j);
+        await _notifier.FailedAsync(jobs[0], "boom");
+        await _notifier.CompletedAsync(jobs[1], 1);
+
+        _notifier.Claimed(jobs[0]);
+        await _notifier.CompletedAsync(jobs[2], 1);
+        await _notifier.CompletedAsync(jobs[0], 1);
+
+        Assert.Equal("send 102: ✅ Breaking Bad S02 is complete (3 episodes, 3.0 GB)", _sender.Log[^1]);
+        Assert.Contains("edit 101: 📺 Breaking Bad S02: 2/3 ready", _sender.Log);
+    }
+
+    [Fact]
     public async Task LaterTaskOfAFinishedSeason_StartsANewGroup()
     {
         var first = Episode(1, 1);
