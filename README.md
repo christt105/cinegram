@@ -44,6 +44,7 @@ The server code in `server/src` is grouped by feature, each folder holding its s
 | `TelegramBot`    | Bot commands, callback queries and message handlers, plus the user-account client.        |
 | `Jellyfin`       | Jellyfin API client, the web's read-only proxy and path translation.                     |
 | `Tmdb`           | TMDB client and release-name parsing.                                                     |
+| `Titles`         | The title page's API: title info from Jellyfin or TMDB, and which Jellyfin files already have a copy. |
 | `Backups`        | Database backup and periodic Jellyfin backups.                                           |
 | `MediaFiles`     | Naming and probing of video files on disk, shared by the features above.                  |
 | `Data`           | EF Core context, entities and migrations.                                                 |
@@ -192,6 +193,12 @@ For local development of the web, `npm run dev` in `web/` starts Vite with hot r
 `GET /api/health` reports the Telegram bot, the account session and every background loop (downloads, uploads, the downloads folder watcher, watch resume, the task queue, the Telegram heartbeat and the Jellyfin backup). The heartbeat pings Telegram through the bot every minute. It answers `503` when the bot failed to start, is still starting after 5 minutes, Telegram has not answered the heartbeat for 3 minutes, or a loop crashed or stopped, and the container's `HEALTHCHECK` turns `unhealthy` with it. A bot left off on purpose (no `TELEGRAM_*` variables) or an account without a saved session are only warnings, so the web stays healthy. The same report is shown under **System → Health**, and the sidebar turns it into a short verdict.
 
 `GET /api/status` returns the counters the web's navigation polls every 15 seconds: watched files still pending in the downloads folder, downloads and uploads split into running, queued and failed, collections matched to nothing, and a Jellyfin check (an authenticated `System/Info` request with the server's token, cached for 30 seconds).
+
+## Title pages
+
+`GET /api/titles/{movie|tv}/{tmdbId}` returns everything the web's title page shows about a movie or series in one snake_case payload: title (and original title when it differs), year, release or first air date, runtime in minutes (a typical episode for a series), certification, genres, rating and vote count, tagline, overview, directors (movies) or creators (series), the first 8 cast members with their photo, studios (movies) or networks (series), backdrop and poster URLs, and season and episode counts for a series (specials left out). When Jellyfin has an item with that TMDB id the data comes from Jellyfin, so edits made there show up, and its images go through the `/api/jellyfin` proxy; otherwise it comes from TMDB in `TMDB_CONTENT_LANGUAGE`, with the certification of that language's region (`es-ES` gives Spain) or else the United States. `source` says which (`jellyfin` or `tmdb`), `jellyfin_id` is set when the title is in Jellyfin, and `movie_id` / `series_id` when it is in the catalogue. A catalogue title without an overview is given the one returned. Jellyfin details are cached for 10 minutes and TMDB details for 24 hours, 500 titles each; the Jellyfin movie and series lists used to find the item are cached for 5 minutes. It answers `404` when neither Jellyfin nor TMDB knows the id, and `502` when the title is not in Jellyfin and TMDB cannot be reached.
+
+`POST /api/titles/{movie|tv}/{tmdbId}/uploaded` takes the title's Jellyfin files as `[{"name": "...", "size": 123}]` (size optional; for a series, every episode file) and returns the same list with `uploaded: true` for each file that already has a copy on Telegram under that TMDB title: the same file name and size, or the first 7z volume (`<name>.zip.001`) of a file that was split on upload. This is the check uploads use to skip files that are already stored.
 
 ## Security
 
