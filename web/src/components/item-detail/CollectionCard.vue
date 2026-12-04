@@ -2,7 +2,7 @@
   <div class="collection-item glass-panel">
     <div class="col-info">
       <div class="col-title-row">
-        <strong class="col-name">{{ collection.name || collection.quality || (seasonPack ? 'Full Season' : 'Full Backup') }}</strong>
+        <strong class="col-name">{{ displayName }}</strong>
         <span v-if="collection.files && collection.files.length" class="files-chip label-caps">
           {{ collection.files.length }} {{ collection.files.length === 1 ? 'file' : 'files' }}
         </span>
@@ -18,60 +18,46 @@
         <HardDriveDownload :size="12" aria-hidden="true" /> On disk: {{ shortPath(collection.local_path) }}
       </span>
 
-      <ul v-if="collection.files && collection.files.length" class="file-list">
-        <li v-for="f in collection.files" :key="f.id"
-            :class="{ 'file-selected': selecting && selectedFileIds.includes(f.id) }"
-            :style="selecting ? { cursor: 'pointer' } : {}"
-            @click="selecting ? emit('toggle-file', f.id) : null">
-          <input v-if="selecting" type="checkbox" :checked="selectedFileIds.includes(f.id)" :aria-label="`Select ${f.filename}`" @click.stop @change="emit('toggle-file', f.id)" style="flex-shrink:0;" />
-          <span class="file-name">{{ f.filename }}</span>
-          <span class="file-date">{{ formatDate(f.created_at) }}</span>
-          <span class="file-size">{{ formatSize(f.filesize) }}</span>
-        </li>
-      </ul>
-      <span v-else-if="!seasonPack" class="col-meta muted">No file details available.</span>
     </div>
     <div class="col-actions">
-      <button @click="emit('toggle-select')" class="glass-button" :class="{ 'btn-sm': seasonPack }" :style="selecting ? 'background: rgba(74,222,128,0.14); border-color: rgba(74,222,128,0.30); color: #4ade80;' : 'background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.12); color: #a1a1aa;'">
-        {{ selecting ? 'Cancel' : 'Select' }}
+      <button v-if="selecting" @click="emit('toggle-select')" class="glass-button select-active" :class="{ 'btn-sm': seasonPack }">
+        Cancel selection
       </button>
-      <template v-if="!selecting">
-        <button @click="sendCollectionPreview(collection.id)" class="glass-button" :class="{ 'btn-sm': seasonPack }" style="background: rgba(214, 186, 255, 0.14); border-color: rgba(214, 186, 255, 0.30); color: #d6baff;" :disabled="sendingPreview === collection.id" :title="seasonPack ? 'Send to Telegram' : 'Send Info & Files to Telegram'" :aria-label="seasonPack ? `Send ${packLabel} to Telegram` : undefined">
-          <LoaderCircle v-if="sendingPreview === collection.id" :size="iconSize" class="spinning" aria-hidden="true" />
-          <Send v-else :size="iconSize" aria-hidden="true" />
-          <span v-if="!seasonPack" style="margin-left: 4px;">{{ sendingPreview === collection.id ? 'Sending...' : 'Send' }}</span>
+      <template v-else>
+        <button @click="emit('download')" class="glass-button primary col-download" :class="{ 'btn-sm': seasonPack }" :aria-label="seasonPack ? `Download Pack: ${displayName}` : `Download version ${displayName}`">
+          <DownloadCloud :size="iconSize" aria-hidden="true" /> {{ seasonPack ? 'Download Pack' : 'Download' }}
         </button>
-        <button @click="emit('download')" class="glass-button primary" :class="{ 'btn-sm': seasonPack }">
-          <DownloadCloud :size="iconSize" /> {{ seasonPack ? 'Download Pack' : 'Download' }}
-        </button>
-        <button @click="emit('probe')" class="glass-button" :class="{ 'btn-sm': seasonPack }" style="background: rgba(96, 165, 250, 0.14); border-color: rgba(96, 165, 250, 0.30); color: #60a5fa;" title="Read technical data from a file already on disk">
-          <FileSearch :size="iconSize" /> {{ seasonPack ? 'Probe' : 'Probe file' }}
-        </button>
-        <button v-if="collection.local_path" @click="deleteLocalCopy(collection)" class="glass-button" :class="{ 'btn-sm': seasonPack }" :disabled="deletingLocalCopy === collection.id" style="background: rgba(251, 146, 60, 0.14); border-color: rgba(251, 146, 60, 0.30); color: #fb923c;" title="Delete the file from disk, keeping the Telegram collection">
-          <HardDrive :size="iconSize" /> {{ deletingLocalCopy === collection.id ? (seasonPack ? '…' : 'Deleting…') : (seasonPack ? 'Local' : 'Delete local') }}
-        </button>
-        <button @click="emit('reidentify')" class="glass-button" :class="{ 'btn-sm': seasonPack }" style="background: rgba(214, 186, 255, 0.14); border-color: rgba(214, 186, 255, 0.30); color: #d6baff;">
-          <Search :size="iconSize" /> {{ seasonPack ? 'Re-id' : 'Re-identify' }}
-        </button>
-        <button @click="emit('edit')" class="glass-button" :class="{ 'btn-sm': seasonPack }" style="background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.15); color: #fff;">
-          <Edit3 :size="iconSize" /> Edit
-        </button>
-        <button @click="deleteCollection(collection.id)" class="glass-button danger" :class="{ 'btn-sm': seasonPack }">
-          <Trash2 :size="iconSize" /> Delete
+        <ActionMenu :label="`More actions for ${seasonPack ? 'season pack' : 'version'} ${displayName}`" text="More" :small="seasonPack" :items="menuItems" />
+        <button @click="deleteCollection(collection.id)" class="glass-button danger col-delete" :class="{ 'btn-sm': seasonPack }" :aria-label="`Delete ${seasonPack ? 'season pack' : 'version'} ${displayName}`">
+          <Trash2 :size="iconSize" aria-hidden="true" /><span class="col-delete-text">Delete</span>
         </button>
       </template>
     </div>
+    <ul v-if="collection.files && collection.files.length" class="file-list">
+      <li v-for="f in collection.files" :key="f.id"
+          :class="{ 'file-selected': selecting && selectedFileIds.includes(f.id) }"
+          :style="selecting ? { cursor: 'pointer' } : {}"
+          @click="selecting ? emit('toggle-file', f.id) : null">
+        <input v-if="selecting" type="checkbox" :checked="selectedFileIds.includes(f.id)" :aria-label="`Select ${f.filename}`" @click.stop @change="emit('toggle-file', f.id)" style="flex-shrink:0;" />
+        <span class="file-name">{{ f.filename }}</span>
+        <span class="file-date">{{ formatDate(f.created_at) }}</span>
+        <span class="file-size">{{ formatSize(f.filesize) }}</span>
+      </li>
+    </ul>
+    <span v-else-if="!seasonPack" class="col-meta muted">No file details available.</span>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { DownloadCloud, Trash2, Edit3, Search, FileSearch, HardDrive, HardDriveDownload, LoaderCircle, Send } from 'lucide-vue-next'
+import { DownloadCloud, Trash2, Edit3, Search, FileSearch, HardDrive, HardDriveDownload, ListChecks, Send } from 'lucide-vue-next'
 import { formatDate, formatSize, shortPath, technicalSummary } from '../../utils/format'
 import { useCollectionActions } from '../../composables/useCollectionActions'
 import type { TelegramCollection } from '../../api/cinegram'
 import { totalSize } from '../../utils/catalog'
 import TransferChip from './TransferChip.vue'
+import ActionMenu from '../menu/ActionMenu.vue'
+import type { MenuItem } from '../menu/menuItem'
 
 const props = defineProps<{
   collection: TelegramCollection
@@ -94,7 +80,20 @@ const { sendingPreview, deletingLocalCopy, sendCollectionPreview, deleteLocalCop
   useCollectionActions(() => emit('changed'))
 
 const iconSize = computed(() => props.seasonPack ? 14 : 16)
-const packLabel = computed(() => props.collection.name || props.collection.quality || 'Full Season')
+const displayName = computed(() => props.collection.name || props.collection.quality || (props.seasonPack ? 'Full Season' : 'Full Backup'))
+const menuItems = computed((): MenuItem[] => {
+  const col = props.collection
+  return [
+    { label: 'Select files', icon: ListChecks, onSelect: () => emit('toggle-select') },
+    { label: sendingPreview.value === col.id ? 'Sending…' : 'Send to Telegram', icon: Send, disabled: sendingPreview.value === col.id, onSelect: () => sendCollectionPreview(col.id) },
+    { label: 'Probe file on disk', icon: FileSearch, onSelect: () => emit('probe') },
+    { label: 'Re-identify', icon: Search, onSelect: () => emit('reidentify') },
+    { label: 'Edit', icon: Edit3, onSelect: () => emit('edit') },
+    ...(col.local_path
+      ? [{ label: deletingLocalCopy.value === col.id ? 'Deleting from disk…' : 'Delete from disk', icon: HardDrive, danger: true, disabled: deletingLocalCopy.value === col.id, onSelect: () => deleteLocalCopy(col) }]
+      : [])
+  ]
+})
 const techSummary = computed(() => technicalSummary(props.collection.technical_metadata))
 const collectionSize = computed(() => totalSize([props.collection]))
 </script>
@@ -124,7 +123,7 @@ const collectionSize = computed(() => totalSize([props.collection]))
   border-radius: var(--r-full);
   background: rgba(34, 197, 94, 0.14);
   color: #7ee2a8;
-  font-size: 10px;
+  font-size: 12px;
 }
 .col-meta {
   font-size: 0.85rem;
@@ -181,11 +180,32 @@ const collectionSize = computed(() => totalSize([props.collection]))
   flex-wrap: wrap;
   align-items: center;
 }
+.col-actions .btn-sm {
+  margin-left: 0;
+}
+.col-delete {
+  margin-left: auto !important;
+}
+.select-active {
+  background: rgba(74, 222, 128, 0.14);
+  border-color: rgba(74, 222, 128, 0.30);
+  color: #4ade80;
+}
 
 @media (max-width: 768px) {
   .col-actions {
     width: 100%;
-    justify-content: flex-start !important;
+  }
+  .col-actions .glass-button {
+    min-height: 44px;
+    justify-content: center;
+  }
+  .col-delete {
+    min-width: 44px;
+    padding: 0 12px;
+  }
+  .col-delete-text {
+    display: none;
   }
 }
 </style>

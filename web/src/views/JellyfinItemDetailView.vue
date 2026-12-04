@@ -1,10 +1,7 @@
 <template>
   <div class="item-detail-page">
     <div class="header-nav">
-      <button @click="$router.back()" class="glass-button">
-        &larr; Back
-      </button>
-      <div style="flex-grow:1"></div>
+      <BackButton :fallback="type === 'series' ? '/series' : '/movies'" />
     </div>
 
     <div v-if="isLoading" class="loading-state">Loading...</div>
@@ -111,6 +108,7 @@
 import { ref, onMounted } from 'vue'
 import { UploadCloud, FolderOpen } from 'lucide-vue-next'
 import { fetchItemDetails, getImageUrl } from '../api/jellyfin'
+import BackButton from '../components/BackButton.vue'
 
 const props = defineProps<{
   type: string
@@ -369,7 +367,7 @@ onMounted(() => {
 
 @media (max-width: 768px) {
   .item-detail-page {
-    overflow-x: hidden;
+    overflow-x: clip;
   }
   .item-hero {
     flex-direction: column;
