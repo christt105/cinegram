@@ -16,11 +16,15 @@ public class UserClientService : IBotChatHistory, IDisposable
     private Stream? _sessionStream;
     private byte[]? _sessionSnapshot;
     private InputPeerUser? _botPeer;
+    private ConnectionPool<WTelegram.Client>? _extraConnections;
 
     private int _apiId;
     private string _apiHash = "";
 
     private const int DefaultParallelTransfers = 8;
+
+    /// <summary>How long the extra download connections stay open once no download is using them.</summary>
+    private static readonly TimeSpan ExtraConnectionIdleTimeout = TimeSpan.FromMinutes(5);
 
     public bool IsAuthenticated { get; private set; }
     public bool IsPremium { get; private set; }
@@ -62,6 +66,8 @@ public class UserClientService : IBotChatHistory, IDisposable
 
     private void DisposeClient()
     {
+        _extraConnections?.Dispose();
+        _extraConnections = null;
         _client?.Dispose();
         _sessionStream?.Dispose();
         _client = null;
@@ -103,6 +109,10 @@ public class UserClientService : IBotChatHistory, IDisposable
             var resolved = await _client.Contacts_ResolveUsername(botUsername.TrimStart('@'));
             var botUser = resolved.users.Values.First();
             _botPeer = new InputPeerUser(botUser.id, botUser.access_hash);
+
+            _extraConnections?.Dispose();
+            _extraConnections = new ConnectionPool<WTelegram.Client>(
+                OpenExtraConnectionAsync, Math.Max(_tuning.PremiumConnections - 1, 0), ExtraConnectionIdleTimeout);
 
             IsAuthenticated = true;
             IsPremium = (user.flags & User.Flags.premium) != 0;
@@ -235,7 +245,10 @@ public class UserClientService : IBotChatHistory, IDisposable
     /// Downloads a document to a file, spreading its byte ranges over several connections when
     /// <c>PREMIUM_DOWNLOAD_CONNECTIONS</c> asks for more than one. The account's throughput is
     /// capped per connection rather than by a rate limit, so this is the only axis that lifts it.
-    /// One connection, or an unusable extra one, is the single-connection download as it was.
+    /// The extra connections are kept open from one file to the next, and one that drops mid-file
+    /// leaves its range to the others; only when every connection fails does the file start over
+    /// on the main connection alone. One connection, or no usable extra one, is the
+    /// single-connection download as it was.
     /// </summary>
     public async Task DownloadDocumentToFileAsync(Document doc, string destinationPath, Action<long, long>? onProgress = null,
         CancellationToken ct = default)
@@ -243,42 +256,57 @@ public class UserClientService : IBotChatHistory, IDisposable
         EnsureReady();
 
         var connections = _tuning.PremiumConnections;
-        if (!PremiumDownloadTuning.UseMultipleConnections(IsAuthenticated, connections))
+        var pool = _extraConnections;
+        if (!PremiumDownloadTuning.UseMultipleConnections(IsAuthenticated, connections) || pool == null)
         {
             await DownloadOverOneConnectionAsync(doc, destinationPath, onProgress);
             return;
         }
 
-        var extraClients = await OpenExtraConnectionsAsync(connections - 1);
-        if (extraClients.Count == 0)
+        using (var lease = await pool.RentAsync(connections - 1))
         {
-            Log.Info("[UserClient] No extra connection available, downloading over one.");
-            await DownloadOverOneConnectionAsync(doc, destinationPath, onProgress);
-            return;
-        }
+            try
+            {
+                var readers = new List<IFilePartReader> { await TelegramPartReader.CreateAsync(_client!, doc) };
+                var readerConnections = new List<WTelegram.Client?> { null };
+                foreach (var extra in lease.Connections)
+                {
+                    try
+                    {
+                        readers.Add(await TelegramPartReader.CreateAsync(extra, doc));
+                        readerConnections.Add(extra);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Info($"[UserClient] An extra connection could not reach the file, leaving it out: {ex.Message}");
+                        lease.MarkBroken(extra);
+                    }
+                }
 
-        try
-        {
-            var readers = new List<IFilePartReader> { await TelegramPartReader.CreateAsync(_client!, doc) };
-            foreach (var extra in extraClients)
-                readers.Add(await TelegramPartReader.CreateAsync(extra, doc));
+                if (readers.Count > 1)
+                {
+                    void OnReaderDropped(int index, Exception error)
+                    {
+                        Log.Info($"[UserClient] Connection {index + 1} of {readers.Count} dropped, the others take over its parts: {error.Message}");
+                        if (readerConnections[index] is { } broken)
+                            lease.MarkBroken(broken);
+                    }
 
-            var downloader = new RangedFileDownloader(
-                _tuning.FilePartSizeBytes,
-                _tuning.ParallelTransfers(DefaultParallelTransfers));
+                    var downloader = new RangedFileDownloader(
+                        _tuning.FilePartSizeBytes,
+                        _tuning.ParallelTransfers(DefaultParallelTransfers));
 
-            Log.Info($"[UserClient] Downloading {doc.size} bytes over {readers.Count} connections.");
-            await downloader.DownloadAsync(readers, doc.size, destinationPath, onProgress, cancellationToken: ct);
-            return;
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
-        {
-            Log.Error($"[UserClient] Multi-connection download failed, retrying over one connection: {ex.Message}");
-        }
-        finally
-        {
-            foreach (var extra in extraClients)
-                extra.Dispose();
+                    Log.Info($"[UserClient] Downloading {doc.size} bytes over {readers.Count} connections.");
+                    await downloader.DownloadAsync(readers, doc.size, destinationPath, onProgress, OnReaderDropped, ct);
+                    return;
+                }
+
+                Log.Info("[UserClient] No extra connection available, downloading over one.");
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                Log.Error($"[UserClient] Multi-connection download failed, retrying over one connection: {ex.Message}");
+            }
         }
 
         await DownloadOverOneConnectionAsync(doc, destinationPath, onProgress);
@@ -291,40 +319,30 @@ public class UserClientService : IBotChatHistory, IDisposable
     }
 
     /// <summary>
-    /// Opens up to <paramref name="count"/> further connections for the same account, each one a
-    /// client of its own restored from a copy of the session taken at startup. The copy carries the
-    /// MTProto session id along with the authorisation key, which two live connections cannot
-    /// share, so <c>DisableUpdates</c> is called first: it renews that id, and a download
-    /// connection has no use for the update stream anyway. The copies never write back, so the
-    /// session file on disk stays the property of the main client.
-    /// Returns fewer clients, possibly none, if any of them cannot be opened.
+    /// Opens a further connection for the same account: a client of its own restored from a copy of
+    /// the session taken at startup. The copy carries the MTProto session id along with the
+    /// authorisation key, which two live connections cannot share, so <c>DisableUpdates</c> is called
+    /// first: it renews that id, and a download connection has no use for the update stream anyway.
+    /// The copies never write back, so the session file on disk stays the property of the main client.
     /// </summary>
-    private async Task<List<WTelegram.Client>> OpenExtraConnectionsAsync(int count)
+    private async Task<WTelegram.Client> OpenExtraConnectionAsync(int number)
     {
-        var clients = new List<WTelegram.Client>(count);
-        if (_sessionSnapshot == null)
-            return clients;
-
-        for (var i = 0; i < count; i++)
+        var snapshot = _sessionSnapshot ?? throw new InvalidOperationException("No session to open a connection from.");
+        var client = new WTelegram.Client(ConfigFunc, (byte[])snapshot.Clone(), _ => { });
+        try
         {
-            WTelegram.Client? client = null;
-            try
-            {
-                client = new WTelegram.Client(ConfigFunc, (byte[])_sessionSnapshot.Clone(), _ => { });
-                client.DisableUpdates(true);
-                _tuning.Apply(client, $"UserClient+{i + 1}", DefaultParallelTransfers);
-                await client.LoginUserIfNeeded();
-                clients.Add(client);
-            }
-            catch (Exception ex)
-            {
-                Log.Info($"[UserClient] Extra connection {i + 1} could not be opened: {ex.Message}");
-                client?.Dispose();
-                break;
-            }
+            client.DisableUpdates(true);
+            _tuning.Apply(client, $"UserClient+{number}", DefaultParallelTransfers);
+            await client.LoginUserIfNeeded();
+            Log.Info($"[UserClient] Extra connection {number} opened.");
+            return client;
         }
-
-        return clients;
+        catch (Exception ex)
+        {
+            Log.Info($"[UserClient] Extra connection {number} could not be opened: {ex.Message}");
+            client.Dispose();
+            throw;
+        }
     }
 
     private void EnsureReady()
