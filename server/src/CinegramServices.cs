@@ -125,6 +125,9 @@ public static class CinegramServices
         services.AddSingleton<DownloadNoticeTracker>();
         services.AddSingleton<IDownloadNoticeSender, TelegramDownloadNoticeSender>();
         services.AddSingleton<DownloadNotifier>();
+        services.AddSingleton(sp => new DownloadPipeline(
+            new DownloadSpaceGuard(DownloadSpaceGuard.FreeBytesOf, sp.GetRequiredService<TransferTuning>().DownloadSpaceReserveBytes),
+            TimeSpan.FromSeconds(2)));
         services.AddSingleton<DownloadService>();
         services.AddSingleton<UploadService>();
         services.AddSingleton<PreviewService>();

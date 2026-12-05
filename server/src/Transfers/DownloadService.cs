@@ -19,6 +19,7 @@ public class DownloadService
     private readonly DownloadFinisher _finisher;
     private readonly DownloadNotifier _notifier;
     private readonly DownloadLiveTracker _live;
+    private readonly DownloadPipeline _pipeline;
     private readonly UserMessageBackfill? _backfill;
 
     /// <summary>The longest a download waits for the account message ids of its files before using the bot.</summary>
@@ -29,7 +30,7 @@ public class DownloadService
 
     public DownloadService(WTelegram.Bot bot, Catalog catalog, TransferTasks tasks, TaskQueue queue,
         DataPaths paths, LibraryPaths library, TelegramOptions telegram, TransferCancellation cancellation,
-        DownloadNotifier notifier, DownloadLiveTracker live, UserClientService? userClient = null,
+        DownloadNotifier notifier, DownloadLiveTracker live, DownloadPipeline pipeline, UserClientService? userClient = null,
         UserMessageBackfill? backfill = null)
     {
         _cancellation = cancellation;
@@ -37,6 +38,7 @@ public class DownloadService
         _paths = paths;
         _finisher = new DownloadFinisher(library, live);
         _live = live;
+        _pipeline = pipeline;
         _telegram = telegram;
         _bot = bot;
         _catalog = catalog;
@@ -90,16 +92,44 @@ public class DownloadService
 
     private async Task ProcessDownloadTask(DownloadJob task)
     {
-        using var running = _cancellation.Start(TransferKind.Download, task.TaskId);
+        var running = _cancellation.Start(TransferKind.Download, task.TaskId);
         var ct = running.Token;
+        var tempDir = Path.Combine(_paths.TempDownloads, task.TaskId.ToString());
+        var taskStopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var handedOver = false;
+        try
+        {
+            handedOver = await _pipeline.EnterAsync(
+                _paths.TempDownloads,
+                task.Files.Sum(f => f.Filesize),
+                () => DownloadStageAsync(task, tempDir, ct),
+                () => FinishStageAsync(task, tempDir, running, taskStopwatch),
+                () => AbandonAsync(task, tempDir),
+                ct);
+        }
+        finally
+        {
+            if (!handedOver) running.Dispose();
+        }
+    }
+
+    private async Task AbandonAsync(DownloadJob task, string tempDir)
+    {
+        Log.Info($"[Downloader] Task {task.TaskId} cancelled while waiting; nothing was downloaded.");
+        await _notifier.CancelledAsync(task);
+        CleanUp(task, tempDir);
+    }
+
+    /// <summary>Fetches every file of the task into its temp folder; false when the task failed or was cancelled.</summary>
+    private async Task<bool> DownloadStageAsync(DownloadJob task, string tempDir, CancellationToken ct)
+    {
         if (!await _tasks.DownloadExistsAsync(task.TaskId))
         {
             Log.Info($"[Downloader] Task {task.TaskId} was cancelled before it started.");
             await _notifier.CancelledAsync(task);
-            return;
+            return false;
         }
 
-        var tempDir = Path.Combine(_paths.TempDownloads, task.TaskId.ToString());
         try
         {
             Log.Info($"[Downloader] Starting task {task.TaskId} ({task.Title})");
@@ -118,7 +148,6 @@ public class DownloadService
             long totalDownloaded = 0;
             _live.Begin(task.TaskId, task.Files.Count(), totalSize);
             long lastReportedTime = DateTime.UtcNow.Ticks;
-            var taskStopwatch = System.Diagnostics.Stopwatch.StartNew();
 
             await ResolveUserMessagesAsync(task, ct);
 
@@ -250,6 +279,31 @@ public class DownloadService
                 Log.Info($"[Downloader] Finished {file.Filename} — {fileMb:F1} MB in {fileSec:F1}s ({fileMbps:F1} MB/s) via {route.Identity}");
             }
 
+            return true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            Log.Info($"[Downloader] Task {task.TaskId} cancelled; nothing was moved to the library.");
+            await _notifier.CancelledAsync(task);
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[Downloader] Failed to process task {task.TaskId}", ex);
+            await _tasks.UpdateDownloadAsync(task.TaskId, "failed", 0, ex.Message);
+            await _notifier.FailedAsync(task, ex.Message);
+        }
+
+        CleanUp(task, tempDir);
+        return false;
+    }
+
+    /// <summary>Extracts, places the video in the library, records its metadata and completes the task.</summary>
+    private async Task FinishStageAsync(
+        DownloadJob task, string tempDir, TransferCancellation.Running running, System.Diagnostics.Stopwatch taskStopwatch)
+    {
+        var ct = running.Token;
+        try
+        {
             // 3. Extract, place every video in the library and record where it went
             var collection = await _catalog.GetCollectionAsync(task.CollectionId);
             var finished = await _finisher.FinishAsync(task, tempDir, collection?.LocalPath, ct);
@@ -260,7 +314,7 @@ public class DownloadService
             // 5. Update Status
             await _tasks.CompleteDownloadAsync(task.TaskId, task.CollectionId, finished.LocalPath);
             taskStopwatch.Stop();
-            var totalMb = totalSize / 1_000_000.0;
+            var totalMb = task.Files.Sum(f => f.Filesize) / 1_000_000.0;
             var totalSec = taskStopwatch.Elapsed.TotalSeconds;
             var totalMbps = totalSec > 0 ? totalMb / totalSec : 0;
             Log.Info($"[Downloader] Task {task.TaskId} done — {totalMb:F1} MB in {totalSec:F1}s ({totalMbps:F1} MB/s avg)");
@@ -279,19 +333,25 @@ public class DownloadService
         }
         finally
         {
-            _live.End(task.TaskId);
-            // 6. Cleanup temp folder
-            try
+            CleanUp(task, tempDir);
+            running.Dispose();
+        }
+    }
+
+    private void CleanUp(DownloadJob task, string tempDir)
+    {
+        _live.End(task.TaskId);
+        // 6. Cleanup temp folder
+        try
+        {
+            if (Directory.Exists(tempDir))
             {
-                if (Directory.Exists(tempDir))
-                {
-                    Directory.Delete(tempDir, recursive: true);
-                }
+                Directory.Delete(tempDir, recursive: true);
             }
-            catch (Exception ex)
-            {
-                Log.Error($"[Downloader] Failed to clean up temp folder: {tempDir}", ex);
-            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[Downloader] Failed to clean up temp folder: {tempDir}", ex);
         }
     }
 
