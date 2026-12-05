@@ -44,8 +44,49 @@ public class RangedFileDownloaderTests : IDisposable
 
     private sealed class FailingPartReader : IFilePartReader
     {
+        private readonly string _message;
+
+        public FailingPartReader(string message = "connection dropped") => _message = message;
+
         public Task<byte[]> ReadPartAsync(long offset, int limit, CancellationToken cancellationToken) =>
-            throw new InvalidOperationException("connection dropped");
+            throw new InvalidOperationException(_message);
+    }
+
+    /// <summary>Serves a few parts, then fails every request as a connection reset would.</summary>
+    private sealed class DyingPartReader : IFilePartReader
+    {
+        private readonly FakePartReader _inner;
+        private int _budget;
+
+        public DyingPartReader(byte[] content, int partsBeforeDying)
+        {
+            _inner = new FakePartReader(content);
+            _budget = partsBeforeDying;
+        }
+
+        public IReadOnlyList<long> Served => _inner.Offsets;
+
+        public async Task<byte[]> ReadPartAsync(long offset, int limit, CancellationToken cancellationToken)
+        {
+            await Task.Yield();
+            if (Interlocked.Decrement(ref _budget) < 0)
+                throw new IOException("Connection reset by peer");
+            return await _inner.ReadPartAsync(offset, limit, cancellationToken);
+        }
+    }
+
+    /// <summary>Holds every request until released, then fails them all.</summary>
+    private sealed class StalledPartReader : IFilePartReader
+    {
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Release() => _release.TrySetResult();
+
+        public async Task<byte[]> ReadPartAsync(long offset, int limit, CancellationToken cancellationToken)
+        {
+            await _release.Task;
+            throw new IOException("Broken pipe");
+        }
     }
 
     private sealed class ShortPartReader : IFilePartReader
@@ -106,17 +147,84 @@ public class RangedFileDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task DownloadAsync_LeavesNoFileBehindWhenAConnectionFails()
+    public async Task DownloadAsync_LetsTheOthersFinishTheRangeOfAConnectionThatDrops()
+    {
+        var content = Content(30 * PartSize + 99);
+        var destination = PathIn("dropped.mkv");
+        var dying = new DyingPartReader(content, partsBeforeDying: 3);
+        var healthy = Readers(content, 2).Cast<FakePartReader>().ToList();
+        var readers = new List<IFilePartReader> { healthy[0], dying, healthy[1] };
+        var dropped = new List<(int Index, Exception Error)>();
+
+        await new RangedFileDownloader(PartSize, partsInFlightPerReader: 2).DownloadAsync(
+            readers, content.Length, destination, onReaderDropped: (index, error) => { lock (dropped) dropped.Add((index, error)); });
+
+        Assert.Equal(content, await File.ReadAllBytesAsync(destination));
+        var report = Assert.Single(dropped);
+        Assert.Equal(1, report.Index);
+        Assert.IsType<IOException>(report.Error);
+
+        var servedByOthers = healthy.SelectMany(r => r.Offsets).ToList();
+        Assert.Equal(servedByOthers.Count, servedByOthers.Distinct().Count());
+        Assert.Empty(servedByOthers.Intersect(dying.Served));
+        Assert.Equal(31, servedByOthers.Count + dying.Served.Count);
+    }
+
+    [Fact]
+    public async Task DownloadAsync_WaitsForPartsStillInFlightOnAConnectionAboutToDrop()
+    {
+        var content = Content(10 * PartSize);
+        var destination = PathIn("stalled.mkv");
+        var healthy = new FakePartReader(content);
+        var stalled = new StalledPartReader();
+
+        var download = new RangedFileDownloader(PartSize, partsInFlightPerReader: 2)
+            .DownloadAsync(new List<IFilePartReader> { healthy, stalled }, content.Length, destination);
+
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (healthy.Offsets.Count < 5 && DateTime.UtcNow < deadline)
+            await Task.Delay(10);
+        Assert.Equal(5, healthy.Offsets.Count);
+        Assert.False(download.IsCompleted);
+
+        stalled.Release();
+        await download;
+
+        Assert.Equal(10, healthy.Offsets.Count);
+        Assert.Equal(content, await File.ReadAllBytesAsync(destination));
+    }
+
+    [Fact]
+    public async Task DownloadAsync_KeepsGoingWhenTheFirstConnectionDropsAtOnce()
+    {
+        var content = Content(12 * PartSize);
+        var destination = PathIn("first-dropped.mkv");
+        var readers = new List<IFilePartReader> { new FailingPartReader(), new FakePartReader(content) };
+
+        await new RangedFileDownloader(PartSize, partsInFlightPerReader: 3)
+            .DownloadAsync(readers, content.Length, destination);
+
+        Assert.Equal(content, await File.ReadAllBytesAsync(destination));
+        Assert.Equal(12, ((FakePartReader)readers[1]).Offsets.Count);
+    }
+
+    [Fact]
+    public async Task DownloadAsync_LeavesNoFileBehindWhenEveryConnectionFails()
     {
         var content = Content(20 * PartSize);
         var destination = PathIn("broken.mkv");
-        var readers = new List<IFilePartReader> { new FakePartReader(content), new FailingPartReader() };
+        var readers = new List<IFilePartReader>
+        {
+            new DyingPartReader(content, partsBeforeDying: 2), new FailingPartReader("connection dropped")
+        };
+        var dropped = new List<int>();
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            new RangedFileDownloader(PartSize, partsInFlightPerReader: 2)
-                .DownloadAsync(readers, content.Length, destination));
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() =>
+            new RangedFileDownloader(PartSize, partsInFlightPerReader: 2).DownloadAsync(
+                readers, content.Length, destination, onReaderDropped: (index, _) => { lock (dropped) dropped.Add(index); }));
 
-        Assert.Equal("connection dropped", ex.Message);
+        Assert.True(ex is IOException or InvalidOperationException, ex.ToString());
+        Assert.Equal(new[] { 0, 1 }, dropped.Order());
         Assert.False(File.Exists(destination));
     }
 
@@ -143,7 +251,7 @@ public class RangedFileDownloaderTests : IDisposable
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             new RangedFileDownloader(PartSize, partsInFlightPerReader: 2)
-                .DownloadAsync(Readers(content, 3), content.Length, destination, null, cts.Token));
+                .DownloadAsync(Readers(content, 3), content.Length, destination, cancellationToken: cts.Token));
 
         Assert.False(File.Exists(destination));
     }
