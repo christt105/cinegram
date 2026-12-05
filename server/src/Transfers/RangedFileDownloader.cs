@@ -22,8 +22,11 @@ public interface IFilePartReader
 /// costs 4 GB of temp space, not 8. Positional writes are the only reason readers can share one
 /// file handle safely, since they never touch the handle's own cursor.
 ///
-/// A failure anywhere cancels the other readers and removes the destination file, so a partial
-/// download is never left behind for the caller to mistake for a finished one.
+/// A reader that fails is dropped and the others finish its range from the parts it had not
+/// written yet, so one connection going down mid-file slows the download instead of restarting it.
+/// The download only fails when every reader has been dropped or the destination cannot be written,
+/// and then the destination file is removed, so a partial download is never left behind for the
+/// caller to mistake for a finished one.
 /// </remarks>
 public sealed class RangedFileDownloader
 {
@@ -41,11 +44,16 @@ public sealed class RangedFileDownloader
         _partsInFlightPerReader = partsInFlightPerReader;
     }
 
+    /// <param name="onReaderDropped">
+    /// Called once for each reader that failed and was dropped, with its index in
+    /// <paramref name="readers"/> and the error, while the others carry on.
+    /// </param>
     public async Task DownloadAsync(
         IReadOnlyList<IFilePartReader> readers,
         long fileSize,
         string destinationPath,
         Action<long, long>? onProgress = null,
+        Action<int, Exception>? onReaderDropped = null,
         CancellationToken cancellationToken = default)
     {
         if (readers.Count == 0)
@@ -61,35 +69,53 @@ public sealed class RangedFileDownloader
         }
 
         long written = 0;
+        Exception? firstReaderError = null;
+        Exception? fatal = null;
+        var work = new RangedDownloadWork(ranges, readers.Count, _partSize);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
-        async Task ReadRangeAsync(IFilePartReader reader, ByteRange range, Microsoft.Win32.SafeHandles.SafeFileHandle handle)
+        void Fail(Exception error)
         {
-            try
-            {
-                var options = new ParallelOptions
-                {
-                    MaxDegreeOfParallelism = _partsInFlightPerReader,
-                    CancellationToken = cts.Token
-                };
+            Interlocked.CompareExchange(ref fatal, error, null);
+            cts.Cancel();
+        }
 
-                await Parallel.ForEachAsync(PartOffsets(range), options, async (offset, token) =>
+        async Task ReadPartsAsync(int index, Microsoft.Win32.SafeHandles.SafeFileHandle handle)
+        {
+            var reader = readers[index];
+            while (await work.TakeAsync(index, cts.Token) is { } offset)
+            {
+                byte[] part;
+                try
                 {
-                    var part = await reader.ReadPartAsync(offset, _partSize, token);
+                    part = await reader.ReadPartAsync(offset, _partSize, cts.Token);
                     if (part.Length == 0)
                         throw new InvalidOperationException($"No data returned at offset {offset} of {fileSize}.");
+                }
+                catch (Exception ex) when (!cts.IsCancellationRequested)
+                {
+                    Interlocked.CompareExchange(ref firstReaderError, ex, null);
+                    if (work.Abandon(index, offset))
+                        onReaderDropped?.Invoke(index, ex);
+                    if (work.NoReadersLeft)
+                        Fail(firstReaderError!);
+                    return;
+                }
 
-                    var usable = (int)Math.Min(part.Length, range.End - offset);
-                    await RandomAccess.WriteAsync(handle, part.AsMemory(0, usable), offset, token);
+                try
+                {
+                    var usable = (int)Math.Min(Math.Min(part.Length, _partSize), fileSize - offset);
+                    await RandomAccess.WriteAsync(handle, part.AsMemory(0, usable), offset, cts.Token);
 
                     var total = Interlocked.Add(ref written, usable);
                     onProgress?.Invoke(total, fileSize);
-                });
-            }
-            catch
-            {
-                cts.Cancel();
-                throw;
+                    work.Complete();
+                }
+                catch (Exception ex) when (!cts.IsCancellationRequested)
+                {
+                    Fail(ex);
+                    return;
+                }
             }
         }
 
@@ -99,7 +125,9 @@ public sealed class RangedFileDownloader
             FileOptions.Asynchronous, preallocationSize: fileSize);
         try
         {
-            var workers = ranges.Select((range, index) => ReadRangeAsync(readers[index], range, handle)).ToArray();
+            var workers = Enumerable.Range(0, readers.Count)
+                .SelectMany(index => Enumerable.Range(0, _partsInFlightPerReader).Select(_ => ReadPartsAsync(index, handle)))
+                .ToArray();
             var all = Task.WhenAll(workers);
             try
             {
@@ -117,6 +145,9 @@ public sealed class RangedFileDownloader
             handle.Dispose();
         }
 
+        if (Volatile.Read(ref fatal) is { } fatalError)
+            failure = ExceptionDispatchInfo.Capture(fatalError);
+
         if (failure == null && Interlocked.Read(ref written) != fileSize)
             failure = ExceptionDispatchInfo.Capture(new InvalidOperationException(
                 $"Downloaded {Interlocked.Read(ref written)} bytes out of {fileSize}."));
@@ -126,12 +157,6 @@ public sealed class RangedFileDownloader
             TryDelete(destinationPath);
             failure.Throw();
         }
-    }
-
-    private IEnumerable<long> PartOffsets(ByteRange range)
-    {
-        for (var offset = range.Offset; offset < range.End; offset += _partSize)
-            yield return offset;
     }
 
     private static void TryDelete(string path)

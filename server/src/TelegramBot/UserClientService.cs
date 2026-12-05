@@ -268,7 +268,7 @@ public class UserClientService : IBotChatHistory, IDisposable
                 _tuning.ParallelTransfers(DefaultParallelTransfers));
 
             Log.Info($"[UserClient] Downloading {doc.size} bytes over {readers.Count} connections.");
-            await downloader.DownloadAsync(readers, doc.size, destinationPath, onProgress, ct);
+            await downloader.DownloadAsync(readers, doc.size, destinationPath, onProgress, cancellationToken: ct);
             return;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
