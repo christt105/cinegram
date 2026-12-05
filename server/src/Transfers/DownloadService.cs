@@ -19,13 +19,18 @@ public class DownloadService
     private readonly DownloadFinisher _finisher;
     private readonly DownloadNotifier _notifier;
     private readonly DownloadLiveTracker _live;
+    private readonly UserMessageBackfill? _backfill;
+
+    /// <summary>The longest a download waits for the account message ids of its files before using the bot.</summary>
+    public static readonly TimeSpan ResolveTimeout = TimeSpan.FromMinutes(2);
 
     /// <summary>How long to wait before reading the queue again after the database failed.</summary>
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
 
     public DownloadService(WTelegram.Bot bot, Catalog catalog, TransferTasks tasks, TaskQueue queue,
         DataPaths paths, LibraryPaths library, TelegramOptions telegram, TransferCancellation cancellation,
-        DownloadNotifier notifier, DownloadLiveTracker live, UserClientService? userClient = null)
+        DownloadNotifier notifier, DownloadLiveTracker live, UserClientService? userClient = null,
+        UserMessageBackfill? backfill = null)
     {
         _cancellation = cancellation;
         _notifier = notifier;
@@ -38,6 +43,7 @@ public class DownloadService
         _tasks = tasks;
         _queue = queue;
         _userClient = userClient;
+        _backfill = backfill;
     }
 
     /// <summary>
@@ -68,6 +74,18 @@ public class DownloadService
                 await Task.Delay(RetryDelay, stoppingToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
         }
+    }
+
+    private async Task ResolveUserMessagesAsync(DownloadJob task, CancellationToken ct)
+    {
+        if (_backfill is null || _userClient?.IsAuthenticated != true) return;
+
+        var lacking = task.Files.Where(f => f.UserMessageId is null && f.StoragePeer == "bot").ToList();
+        if (lacking.Count == 0) return;
+
+        var resolved = await _backfill.ResolveAsync(lacking.Select(f => f.Id).ToList(), ResolveTimeout, ct);
+        foreach (var file in lacking)
+            if (resolved.TryGetValue(file.Id, out var userMessageId)) file.UserMessageId = userMessageId;
     }
 
     private async Task ProcessDownloadTask(DownloadJob task)
@@ -101,6 +119,8 @@ public class DownloadService
             _live.Begin(task.TaskId, task.Files.Count(), totalSize);
             long lastReportedTime = DateTime.UtcNow.Ticks;
             var taskStopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+            await ResolveUserMessagesAsync(task, ct);
 
             var partIndex = 0;
             foreach (var file in task.Files)

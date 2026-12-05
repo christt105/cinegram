@@ -11,4 +11,7 @@ public interface IBotChatHistory
     /// or the newest ones when it is 0.
     /// </summary>
     Task<HistoryPage> GetPageAsync(int offsetId, int limit, CancellationToken ct);
+
+    /// <summary>Reads up to <paramref name="limit"/> messages sent before <paramref name="beforeUtc"/>, newest first.</summary>
+    Task<HistoryPage> GetPageBeforeDateAsync(DateTime beforeUtc, int limit, CancellationToken ct);
 }

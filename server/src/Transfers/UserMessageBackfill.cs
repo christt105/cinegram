@@ -20,6 +20,8 @@ public sealed class UserMessageBackfill
     private readonly IDbContextFactory<CinegramDb> _db;
     private readonly ScanWatermarkFile _watermark;
     private readonly SemaphoreSlim _running = new(1, 1);
+    private readonly UserMessageDateLookup _lookup;
+    private readonly HashSet<int> _lookedUp = [];
 
     public UserMessageBackfill(IBotChatHistory history, IDbContextFactory<CinegramDb> db, DataPaths paths)
         : this(history, db, new ScanWatermarkFile(paths.UserMessageScanWatermark))
@@ -29,6 +31,7 @@ public sealed class UserMessageBackfill
     public UserMessageBackfill(IBotChatHistory history, IDbContextFactory<CinegramDb> db, ScanWatermarkFile watermark)
     {
         _history = history;
+        _lookup = new UserMessageDateLookup(history);
         _db = db;
         _watermark = watermark;
     }
@@ -49,12 +52,18 @@ public sealed class UserMessageBackfill
         }
     }
 
-    public async Task<BackfillResult> RunAsync(bool full, CancellationToken ct)
+    /// <summary>
+    /// Runs a pass. When another one is running it returns <see cref="BackfillOutcome.AlreadyRunning"/>,
+    /// or with <paramref name="waitIfRunning"/> waits for it to finish and runs after it.
+    /// </summary>
+    public async Task<BackfillResult> RunAsync(bool full, CancellationToken ct, bool waitIfRunning = false)
     {
         if (!_history.IsAvailable)
             return BackfillResult.NoAccount;
 
-        if (!await _running.WaitAsync(0, ct))
+        if (waitIfRunning)
+            await _running.WaitAsync(ct);
+        else if (!await _running.WaitAsync(0, ct))
             return BackfillResult.AlreadyRunning;
 
         try
@@ -65,6 +74,45 @@ public sealed class UserMessageBackfill
         {
             _running.Release();
         }
+    }
+
+    /// <summary>
+    /// Makes sure the given rows have their account message id before a download picks its route:
+    /// runs an incremental pass (after the one in progress, if any) and returns the ids now known.
+    /// The pass keeps going if <paramref name="timeout"/> runs out; rows still missing, a failure
+    /// or no account session simply give an empty or partial result.
+    /// </summary>
+    public async Task<Dictionary<int, int>> ResolveAsync(
+        IReadOnlyCollection<int> fileIds, TimeSpan timeout, CancellationToken ct)
+    {
+        var resolved = new Dictionary<int, int>();
+        if (fileIds.Count == 0 || !_history.IsAvailable)
+            return resolved;
+
+        try
+        {
+            var pass = RunAsync(full: false, CancellationToken.None, waitIfRunning: true);
+            await pass.WaitAsync(timeout, ct);
+
+            await using var db = await _db.CreateDbContextAsync(ct);
+            var ids = fileIds.ToList();
+            var rows = await db.Set<TelegramFile>().AsNoTracking()
+                .Where(f => ids.Contains(f.Id) && f.UserMessageId != null)
+                .Select(f => new { f.Id, UserMessageId = f.UserMessageId!.Value })
+                .ToListAsync(ct);
+            foreach (var row in rows)
+                resolved[row.Id] = row.UserMessageId;
+        }
+        catch (TimeoutException)
+        {
+            Log.Info($"[UserMessageBackfill] Gave up waiting for a pass after {timeout.TotalSeconds:0}s, using the bot.");
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            Log.Error("[UserMessageBackfill] Pass before a download failed, using the bot", ex);
+        }
+
+        return resolved;
     }
 
     private async Task<BackfillResult> PassAsync(bool full, CancellationToken ct)
@@ -97,6 +145,21 @@ public sealed class UserMessageBackfill
 
         var updates = UserMessageMatcher.Match(documents, missing);
         var updated = await ApplyAsync(updates, ct);
+
+        if (!isFull)
+        {
+            var matched = updates.Select(u => u.FileId).ToHashSet();
+            var behind = missing.Where(m => !matched.Contains(m.FileId) && !_lookedUp.Contains(m.FileId)).ToList();
+            if (behind.Count > 0)
+            {
+                var (found, read, attempted) = await _lookup.ReadAroundAsync(behind, ct);
+                _lookedUp.UnionWith(attempted);
+                var extra = UserMessageMatcher.Match(found, behind);
+                updated += await ApplyAsync(extra, ct);
+                updates.AddRange(extra);
+                scanned += read;
+            }
+        }
         if (newest > 0)
             _watermark.Write(Math.Max(newest, stopAt ?? 0));
 
@@ -113,7 +176,7 @@ public sealed class UserMessageBackfill
         await using var db = await _db.CreateDbContextAsync(ct);
         return await db.Set<TelegramFile>()
             .Where(f => f.UserMessageId == null && f.DocumentId != null && f.StoragePeer == "bot")
-            .Select(f => new MissingUserMessage(f.Id, f.DocumentId!.Value))
+            .Select(f => new MissingUserMessage(f.Id, f.DocumentId!.Value, f.CreatedAt))
             .ToListAsync(ct);
     }
 
