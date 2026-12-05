@@ -260,6 +260,7 @@ public class UserMessageBackfillTests : IAsyncLifetime
 
         Assert.Empty(resolved);
         _history.Gate.SetResult();
+        await _backfill.RunAsync(full: false, CancellationToken.None, waitIfRunning: true);
     }
 
     [Fact]
