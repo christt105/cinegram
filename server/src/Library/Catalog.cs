@@ -9,7 +9,7 @@ namespace Cinegram.Library;
 /// files loaded. Changes that can leave a movie or series without collections prune it, unless it
 /// was added by hand.
 /// </summary>
-public class Catalog(IDbContextFactory<CinegramDb> dbFactory, CatalogIdentifier identifier)
+public class Catalog(IDbContextFactory<CinegramDb> dbFactory, CatalogIdentifier identifier, INewFileSignal? newFiles = null)
 {
     /// <summary>
     /// A file sent to Telegram. <see cref="MediaType"/> ("movie" or "tv") is the kind of
@@ -203,6 +203,7 @@ public class Catalog(IDbContextFactory<CinegramDb> dbFactory, CatalogIdentifier 
                 };
                 db.Files.Add(file);
                 await db.SaveChangesAsync(ct);
+                if (file.UserMessageId is null && file.StoragePeer == "bot") newFiles?.FileAdded();
             }
         }
 

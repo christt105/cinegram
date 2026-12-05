@@ -162,13 +162,184 @@ public class UserMessageBackfillTests : IAsyncLifetime
         Assert.Equal(0, _history.Calls);
     }
 
-    private async Task AddFile(int messageId, long documentId, string storagePeer = "bot", int? userMessageId = null)
+    [Fact]
+    public async Task Run_FindsRowsBelowTheWatermarkByTheirDate()
+    {
+        _history.Chat(300, 200, 100, 50);
+        await AddFile(1, 300);
+        await _backfill.RunAsync(full: false, CancellationToken.None);
+
+        await AddFile(2, 100, createdAt: FakeHistory.DateOf(100));
+        var result = await _backfill.RunAsync(full: false, CancellationToken.None);
+
+        Assert.Equal(1, result.Updated);
+        Assert.Equal(0, result.StillMissing);
+        Assert.Equal(100, await UserMessageOf(2));
+        Assert.Equal(1, _history.DateCalls);
+    }
+
+    [Fact]
+    public async Task Run_DoesNotRetryADateLookupThatFoundNothing()
+    {
+        _history.Chat(300, 200, 100);
+        await AddFile(1, 300);
+        await _backfill.RunAsync(full: false, CancellationToken.None);
+        await AddFile(2, 999, createdAt: FakeHistory.DateOf(100));
+
+        var first = await _backfill.RunAsync(full: false, CancellationToken.None);
+        var calls = _history.DateCalls;
+        await _backfill.RunAsync(full: false, CancellationToken.None);
+
+        Assert.Equal(1, first.StillMissing);
+        Assert.True(calls > 0);
+        Assert.Equal(calls, _history.DateCalls);
+        Assert.Null(await UserMessageOf(2));
+    }
+
+    [Fact]
+    public async Task Run_RetriesRowsTheLookupPageCapSkipped()
+    {
+        var ids = Enumerable.Range(1, 30).Select(i => i * 1000).ToArray();
+        _history.Chat([.. ids.Reverse(), 1]);
+        await AddFile(1, 1);
+        await _backfill.RunAsync(full: false, CancellationToken.None);
+
+        _history.Chat(2000000);
+        foreach (var i in Enumerable.Range(1, 25))
+            await AddFile(100 + i, 5000000 + i, createdAt: FakeHistory.DateOf(1000000 + i * 10));
+
+        await _backfill.RunAsync(full: false, CancellationToken.None);
+        var first = _history.DateCalls;
+        await _backfill.RunAsync(full: false, CancellationToken.None);
+
+        Assert.True(first > 0 && first < 25);
+        Assert.True(_history.DateCalls > first);
+    }
+
+    [Fact]
+    public async Task Resolve_RunsAPassAndReturnsTheIdsItFilled()
+    {
+        _history.Chat(300, 200, 100);
+        await AddFile(1, 200);
+        var id = await FileIdOf(1);
+
+        var resolved = await _backfill.ResolveAsync([id], TimeSpan.FromSeconds(5), CancellationToken.None);
+
+        Assert.Equal(200, resolved[id]);
+    }
+
+    [Fact]
+    public async Task Resolve_WaitsForAPassAlreadyRunning()
+    {
+        _history.Chat(300, 200, 100);
+        await AddFile(1, 200);
+        var id = await FileIdOf(1);
+        _history.Gate = new TaskCompletionSource();
+        var running = _backfill.RunAsync(full: false, CancellationToken.None);
+
+        var resolving = _backfill.ResolveAsync([id], TimeSpan.FromSeconds(10), CancellationToken.None);
+        await Task.Delay(100);
+        Assert.False(resolving.IsCompleted);
+
+        _history.Gate.SetResult();
+        await running;
+        var resolved = await resolving;
+
+        Assert.Equal(200, resolved[id]);
+    }
+
+    [Fact]
+    public async Task Resolve_GivesUpAfterTheTimeoutAndLeavesTheRowsToTheBot()
+    {
+        _history.Chat(300, 200, 100);
+        await AddFile(1, 200);
+        var id = await FileIdOf(1);
+        _history.Gate = new TaskCompletionSource();
+
+        var resolved = await _backfill.ResolveAsync([id], TimeSpan.FromMilliseconds(100), CancellationToken.None);
+
+        Assert.Empty(resolved);
+        _history.Gate.SetResult();
+    }
+
+    [Fact]
+    public async Task Resolve_ReturnsNothingWhenThePassFails()
+    {
+        _history.Chat(300);
+        _history.FailAfterPages = 0;
+        await AddFile(1, 300);
+
+        var resolved = await _backfill.ResolveAsync([await FileIdOf(1)], TimeSpan.FromSeconds(5), CancellationToken.None);
+
+        Assert.Empty(resolved);
+    }
+
+    [Fact]
+    public async Task Resolve_WithoutAnAccountReturnsNothingAndReadsNothing()
+    {
+        _history.Available = false;
+        await AddFile(1, 200);
+
+        var resolved = await _backfill.ResolveAsync([await FileIdOf(1)], TimeSpan.FromSeconds(5), CancellationToken.None);
+
+        Assert.Empty(resolved);
+        Assert.Equal(0, _history.Calls);
+    }
+
+    [Fact]
+    public async Task Scheduler_CoalescesSignalsIntoOnePass()
+    {
+        _history.Chat(300, 200, 100);
+        await AddFile(1, 200);
+        using var scheduler = new UserMessageBackfillScheduler(_backfill, TimeSpan.FromMilliseconds(200));
+
+        for (var i = 0; i < 5; i++)
+        {
+            scheduler.FileAdded();
+            await Task.Delay(30);
+        }
+
+        Assert.Equal(0, _history.Calls);
+        await WaitUntil(async () => await UserMessageOf(1) == 200);
+        await Task.Delay(400);
+
+        Assert.Equal(3, _history.Calls);
+    }
+
+    [Fact]
+    public async Task Scheduler_WithoutAnAccountIsSilent()
+    {
+        _history.Available = false;
+        await AddFile(1, 200);
+        using var scheduler = new UserMessageBackfillScheduler(_backfill, TimeSpan.FromMilliseconds(20));
+
+        scheduler.FileAdded();
+        await Task.Delay(200);
+
+        Assert.Equal(0, _history.Calls);
+        Assert.Null(await UserMessageOf(1));
+    }
+
+    private static async Task WaitUntil(Func<Task<bool>> condition)
+    {
+        for (var i = 0; i < 100 && !await condition(); i++)
+            await Task.Delay(50);
+    }
+
+    private async Task<int> FileIdOf(int messageId)
+    {
+        await using var db = await _db.CreateDbContextAsync();
+        return (await db.Files.SingleAsync(f => f.MessageId == messageId)).Id;
+    }
+
+    private async Task AddFile(int messageId, long documentId, string storagePeer = "bot", int? userMessageId = null,
+        DateTime? createdAt = null)
     {
         await using var db = await _db.CreateDbContextAsync();
         db.Files.Add(new TelegramFile
         {
             MessageId = messageId, DocumentId = documentId, Filename = $"f{messageId}", CollectionId = _collectionId,
-            StoragePeer = storagePeer, UserMessageId = userMessageId,
+            StoragePeer = storagePeer, UserMessageId = userMessageId, CreatedAt = createdAt ?? DateTime.UtcNow,
         });
         await db.SaveChangesAsync();
     }
@@ -193,21 +364,35 @@ public class UserMessageBackfillTests : IAsyncLifetime
         public bool Available { get; set; } = true;
         public int Calls { get; set; }
         public int? FailAfterPages { get; set; }
+        public int DateCalls { get; set; }
+        public TaskCompletionSource? Gate { get; set; }
 
         public bool IsAvailable => Available;
 
+        public static DateTime DateOf(int id) => new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMinutes(id);
+
+        public Task<HistoryPage> GetPageBeforeDateAsync(DateTime beforeUtc, int limit, CancellationToken ct)
+        {
+            DateCalls++;
+            var page = _ids.Where(id => DateOf(id) < beforeUtc).Take(2).ToList();
+            return Task.FromResult(page.Count == 0
+                ? HistoryPage.Empty
+                : new HistoryPage(page.Select(id => new ChatDocument(id, id)).ToList(), page.Count, page.Max(), page.Min()));
+        }
+
         public void Chat(params int[] idsNewestFirst) => _ids = [.. idsNewestFirst];
 
-        public Task<HistoryPage> GetPageAsync(int offsetId, int limit, CancellationToken ct)
+        public async Task<HistoryPage> GetPageAsync(int offsetId, int limit, CancellationToken ct)
         {
+            if (Gate is { } gate) await gate.Task;
             if (FailAfterPages is { } allowed && Calls >= allowed)
                 throw new InvalidOperationException("Telegram failed");
             Calls++;
 
             var page = _ids.Where(id => offsetId == 0 || id < offsetId).Take(2).ToList();
-            return Task.FromResult(page.Count == 0
+            return page.Count == 0
                 ? HistoryPage.Empty
-                : new HistoryPage(page.Select(id => new ChatDocument(id, id)).ToList(), page.Count, page.Max(), page.Min()));
+                : new HistoryPage(page.Select(id => new ChatDocument(id, id)).ToList(), page.Count, page.Max(), page.Min());
         }
     }
 }

@@ -106,6 +106,8 @@ public static class CinegramServices
         services.AddSingleton<UploadEchoRegistry>();
         services.AddSingleton<IBotChatHistory>(sp => sp.GetRequiredService<UserClientService>());
         services.AddSingleton<UserMessageBackfill>();
+        services.AddSingleton<UserMessageBackfillScheduler>();
+        services.AddSingleton<INewFileSignal>(sp => sp.GetRequiredService<UserMessageBackfillScheduler>());
         services.AddSingleton<WatchedFileMessageRegistry>();
         services.AddSingleton<PendingActionHandler>();
 
