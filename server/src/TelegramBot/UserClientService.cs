@@ -1,4 +1,5 @@
 using TL;
+using Cinegram.Backups;
 using Cinegram.Infrastructure;
 using Cinegram.Transfers;
 
@@ -128,6 +129,29 @@ public class UserClientService : IBotChatHistory, IDisposable
             Session = AccountSession.Failed;
             SessionProblem = ex.Message;
             return false;
+        }
+    }
+
+    /// <summary>
+    /// The session as the running client has saved it, or null when no client holds it. The client
+    /// owns the file exclusively, so it is read through the client's own handle with positional
+    /// reads, which leave the stream position WTelegram writes at untouched, and only returned once
+    /// two reads agree.
+    /// </summary>
+    public async Task<byte[]?> ReadRunningSessionAsync(CancellationToken ct)
+    {
+        if (_sessionStream is not FileStream stream || stream.SafeFileHandle.IsClosed) return null;
+
+        var handle = stream.SafeFileHandle;
+        var read = () => StableRead.ReadHandle(handle);
+
+        try
+        {
+            return await StableRead.ReadAsync(read, ct);
+        }
+        catch (ObjectDisposedException)
+        {
+            return null;
         }
     }
 

@@ -132,13 +132,81 @@ public class DatabaseBackupWriterTests : IDisposable
     }
 
     [Fact]
-    public async Task A_bot_database_that_cannot_be_read_leaves_no_partial_set()
+    public async Task A_bot_database_that_cannot_be_read_still_leaves_a_set_with_the_main_database()
     {
         await File.WriteAllTextAsync(BotDatabase, "this is not a SQLite database, just enough bytes to be checked");
+        await File.WriteAllBytesAsync(Session, [7, 8]);
 
-        await Assert.ThrowsAsync<SqliteException>(() => Writer().WriteAsync(_destination, When));
+        var result = await Writer().WriteAsync(_destination, When);
 
-        ExpectNothingWritten();
+        Assert.Equal(["database.db", "user_client.session"], result.Files);
+        Assert.False(result.IsComplete);
+        Assert.StartsWith("bot.sqlite: ", Assert.Single(result.Problems));
+        Assert.Equal(["cinegram-20261204-030000"], Directory.EnumerateFileSystemEntries(_destination).Select(Path.GetFileName));
+        Assert.False(File.Exists(Path.Combine(result.Path, "bot.sqlite")));
+    }
+
+    [Fact]
+    public async Task A_session_that_keeps_changing_is_left_out_but_the_set_is_still_written()
+    {
+        await File.WriteAllBytesAsync(Session, [1]);
+        var counter = 0;
+        var writer = new DatabaseBackupWriter((path, _) => File.WriteAllTextAsync(path, "main"), BotDatabase, Session,
+            _ => Task.FromResult<byte[]?>(null));
+
+        using var cts = new CancellationTokenSource();
+        var churn = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                await File.WriteAllBytesAsync(Session, new byte[1 + counter++ % 50]);
+                await Task.Delay(5);
+            }
+        });
+
+        var result = await writer.WriteAsync(_destination, When);
+        await cts.CancelAsync();
+        await churn;
+
+        Assert.Contains("database.db", result.Files);
+        if (!result.IsComplete) Assert.StartsWith("user_client.session: ", Assert.Single(result.Problems));
+    }
+
+    [Fact]
+    public async Task The_session_is_copied_while_the_account_client_holds_the_file_exclusively()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        await File.WriteAllBytesAsync(Session, [5, 6, 7]);
+        using var client = File.Open(Session, FileMode.Open, FileAccess.ReadWrite);
+
+        var blind = await Writer().WriteAsync(_destination, new DateTime(2026, 12, 3, 3, 0, 0, DateTimeKind.Utc));
+        Assert.Equal(["database.db"], blind.Files);
+        Assert.StartsWith("user_client.session: ", Assert.Single(blind.Problems));
+
+        var running = new DatabaseBackupWriter((path, _) => File.WriteAllTextAsync(path, "main"), BotDatabase, Session,
+            _ => Task.FromResult<byte[]?>(StableRead.ReadHandle(client.SafeFileHandle)));
+        var result = await running.WriteAsync(_destination, When);
+
+        Assert.True(result.IsComplete);
+        Assert.Equal(["database.db", "user_client.session"], result.Files);
+        Assert.Equal("main", await File.ReadAllTextAsync(Path.Combine(result.Path, "database.db")));
+        Assert.Equal([5, 6, 7], await File.ReadAllBytesAsync(Path.Combine(result.Path, "user_client.session")));
+        Assert.Equal(0, client.Position);
+    }
+
+    [Fact]
+    public async Task A_session_that_cannot_be_read_still_leaves_a_set_with_the_main_database()
+    {
+        await File.WriteAllBytesAsync(Session, [1]);
+        var writer = new DatabaseBackupWriter((path, _) => File.WriteAllTextAsync(path, "main"), BotDatabase, Session,
+            _ => throw new IOException("handle closed"));
+
+        var result = await writer.WriteAsync(_destination, When);
+
+        Assert.Equal(["database.db"], result.Files);
+        Assert.Equal("user_client.session: handle closed", Assert.Single(result.Problems));
+        Assert.Equal(["cinegram-20261204-030000"], Directory.EnumerateFileSystemEntries(_destination).Select(Path.GetFileName));
     }
 
     [Fact]

@@ -81,4 +81,22 @@ public class DatabaseBackupServiceTests : IDisposable
         Assert.Null(status.Current.LastSuccess);
         Assert.Contains("does not exist", status.Current.Problem);
     }
+
+    [Fact]
+    public async Task A_partial_set_is_kept_counted_by_retention_and_reported_as_a_problem()
+    {
+        Directory.CreateDirectory(_destination);
+        Directory.CreateDirectory(Path.GetDirectoryName(_paths.BotDatabase)!);
+        await File.WriteAllTextAsync(_paths.BotDatabase, "this is not a SQLite database, just enough bytes to be checked");
+        var (service, status) = Service(_destination, retain: 1);
+
+        await service.RunOnceAsync(CancellationToken.None);
+
+        var set = Assert.Single(DatabaseBackupSets.List(_destination));
+        Assert.True(File.Exists(Path.Combine(_destination, set, "database.db")));
+        Assert.False(File.Exists(Path.Combine(_destination, set, "bot.sqlite")));
+        Assert.NotNull(status.Current.LastSuccess);
+        Assert.Equal(Path.Combine(_destination, set), status.Current.LastSet);
+        Assert.StartsWith("Incomplete set, missing bot.sqlite: ", status.Current.Problem);
+    }
 }
