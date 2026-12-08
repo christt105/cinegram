@@ -6,7 +6,9 @@ namespace Cinegram.Backups;
 /// Writes one backup set: a <c>VACUUM INTO</c> snapshot of the main database, a copy of the bot's
 /// SQLite state through the SQLite backup API, and a copy of the account session. The set is
 /// built in a temporary directory next to its final place and renamed into it only once complete,
-/// so the destination never holds a partial set. Every file is readable by the owner only: the
+/// so the destination never holds a half-written file. The main database is the one file a set
+/// cannot do without; when the bot state or the session cannot be copied the set is still written
+/// with the rest and the failure is reported in <see cref="DatabaseBackupResult.Problems"/>. Every file is readable by the owner only: the
 /// bot state and the session are credentials.
 /// </summary>
 public sealed class DatabaseBackupWriter
@@ -21,14 +23,19 @@ public sealed class DatabaseBackupWriter
     private readonly Func<string, CancellationToken, Task> _snapshotDatabase;
     private readonly string _botDatabase;
     private readonly string _userSession;
+    private readonly Func<CancellationToken, Task<byte[]?>>? _readRunningSession;
 
     /// <param name="snapshotDatabase">Writes a consistent copy of the main database to the given
     /// path, normally <see cref="DatabaseBackup.WriteSnapshotAsync"/>.</param>
     /// <param name="botDatabase">The bot's SQLite state; skipped when it does not exist.</param>
     /// <param name="userSession">The account session; skipped when it does not exist.</param>
+    /// <param name="readRunningSession">Returns the session bytes from the client that holds the
+    /// file open, or null when no client is running. The client may hold the file exclusively, so
+    /// it cannot be opened from here while it runs.</param>
     public DatabaseBackupWriter(Func<string, CancellationToken, Task> snapshotDatabase, string botDatabase,
-        string userSession)
+        string userSession, Func<CancellationToken, Task<byte[]?>>? readRunningSession = null)
     {
+        _readRunningSession = readRunningSession;
         _snapshotDatabase = snapshotDatabase;
         _botDatabase = botDatabase;
         _userSession = userSession;
@@ -56,23 +63,41 @@ public sealed class DatabaseBackupWriter
             MakePrivate(database);
             files.Add(DatabaseFile);
 
+            var problems = new List<string>();
+
             if (File.Exists(_botDatabase))
             {
                 var botCopy = Path.Combine(tempPath, BotDatabaseFile);
-                CopySqlite(_botDatabase, botCopy);
-                MakePrivate(botCopy);
-                files.Add(BotDatabaseFile);
+                try
+                {
+                    CopySqlite(_botDatabase, botCopy);
+                    MakePrivate(botCopy);
+                    files.Add(BotDatabaseFile);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    File.Delete(botCopy);
+                    problems.Add($"{BotDatabaseFile}: {ex.Message}");
+                }
             }
 
-            if (File.Exists(_userSession))
+            try
             {
-                CopyPrivate(_userSession, Path.Combine(tempPath, SessionFile));
-                files.Add(SessionFile);
+                var session = await ReadSessionAsync(ct);
+                if (session is not null)
+                {
+                    WritePrivate(Path.Combine(tempPath, SessionFile), session);
+                    files.Add(SessionFile);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                problems.Add($"{SessionFile}: {ex.Message}");
             }
 
             ct.ThrowIfCancellationRequested();
             Directory.Move(tempPath, finalPath);
-            return new DatabaseBackupResult(finalPath, files);
+            return new DatabaseBackupResult(finalPath, files, problems);
         }
         catch
         {
@@ -111,15 +136,22 @@ public sealed class DatabaseBackupWriter
         from.BackupDatabase(to);
     }
 
-    private static void CopyPrivate(string source, string target)
+    private async Task<byte[]?> ReadSessionAsync(CancellationToken ct)
+    {
+        var running = _readRunningSession is null ? null : await _readRunningSession(ct);
+        if (running is not null) return running;
+        if (!File.Exists(_userSession)) return null;
+        return await StableRead.ReadAsync(() => StableRead.ReadShared(_userSession), ct);
+    }
+
+    private static void WritePrivate(string target, byte[] content)
     {
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = PrivateFile;
 
-        using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
         using (var output = new FileStream(target, options))
         {
-            input.CopyTo(output);
+            output.Write(content);
             output.Flush(flushToDisk: true);
         }
 

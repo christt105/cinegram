@@ -65,7 +65,8 @@ public static class CinegramServices
             services.AddSingleton<DatabaseBackupStatus>();
             services.AddSingleton(sp => new DatabaseBackupWriter(
                 sp.GetRequiredService<DatabaseBackup>().WriteSnapshotAsync,
-                settings.Paths.BotDatabase, settings.Paths.UserSession));
+                settings.Paths.BotDatabase, settings.Paths.UserSession,
+                sp.GetService<UserClientService>() is { } account ? account.ReadRunningSessionAsync : null));
             services.AddSingleton<DatabaseBackupService>();
             services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<DatabaseBackupService>());
         }

@@ -44,9 +44,12 @@ public sealed class DatabaseBackupService : SupervisedBackgroundService
             var result = await _writer.WriteAsync(_options.Directory, started.UtcDateTime, stoppingToken);
             var pruned = DatabaseBackupSets.Prune(_options.Directory, _options.Retain);
 
-            _status.Succeeded(started, result.Path);
+            if (result.IsComplete) _status.Succeeded(started, result.Path);
+            else _status.Partial(started, result.Path, $"Incomplete set, missing {string.Join("; ", result.Problems)}");
             Log.Info($"[DatabaseBackup] Wrote {result.Path} ({string.Join(", ", result.Files)})" +
                      (pruned.Count > 0 ? $", removed {string.Join(", ", pruned)}." : "."));
+            foreach (var problem in result.Problems)
+                Log.Warning($"[DatabaseBackup] {result.Path} is missing a file: {problem}");
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
