@@ -23,7 +23,8 @@ public sealed record CinegramSettings(
     TmdbSettings Tmdb,
     JellyfinSettings Jellyfin,
     JellyfinBackupOptions? JellyfinBackup,
-    DatabaseBackupOptions? DatabaseBackup)
+    DatabaseBackupOptions? DatabaseBackup,
+    WebAccessOptions WebAccess)
 {
     public static CinegramSettings Read(Func<string, string?> read, string dataRoot = DataPaths.DefaultRoot)
     {
@@ -40,7 +41,8 @@ public sealed record CinegramSettings(
             TmdbSettings.Read(read),
             JellyfinSettings.Read(read, library),
             telegram is null ? null : JellyfinBackupOptions.FromEnvironment(read, telegram.OwnerUserId),
-            DatabaseBackupOptions.FromEnvironment(read));
+            DatabaseBackupOptions.FromEnvironment(read),
+            WebAccessOptions.Read(read));
     }
 
     /// <summary>What the process is going to run with, for the startup log. No secrets.</summary>
@@ -62,6 +64,7 @@ public sealed record CinegramSettings(
         yield return Jellyfin.PathMappings.Count == 0
             ? "[Settings] Jellyfin paths: no JELLYFIN_PATH_MAP or MEDIA_ROOT, reported paths are used as they are."
             : $"[Settings] Jellyfin paths: {string.Join(", ", Jellyfin.PathMappings.Select(m => $"{m.Prefix} -> {m.Target}"))}.";
+        yield return $"[Settings] Web: answers to {WebAccess.Describe()}.";
         yield return JellyfinBackup is null
             ? "[Settings] Jellyfin backup: off (needs JELLYFIN_BACKUP_DIR and the bot)."
             : $"[Settings] Jellyfin backup: {JellyfinBackup.AppDataDir} every {JellyfinBackup.Interval.TotalHours}h, keeping {JellyfinBackup.Retain}.";

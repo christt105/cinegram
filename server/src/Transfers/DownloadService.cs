@@ -193,7 +193,9 @@ public class DownloadService
                     }
                 }
 
-                var filePath = Path.Combine(tempDir, file.Filename);
+                var safeName = UntrustedFileName.Clean(file.Filename)
+                    ?? throw new Exception($"Refusing to download message {file.MessageId}: \"{file.Filename}\" is not a plain file name.");
+                var filePath = Path.Combine(tempDir, safeName);
                 Log.Info($"[Downloader] Downloading {file.Filename} ({file.Filesize} bytes) to {filePath}");
 
                 int maxRetries = 3;

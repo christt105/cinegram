@@ -2,6 +2,14 @@
 
 Breaking changes that require manual action when upgrading an existing deployment. Entries are added when a change lands, in descending order (newest first). Non-breaking changes aren't listed here — see the [GitHub Releases](https://github.com/christt105/cinegram/releases) for the full changelog.
 
+## Next release: host names need ALLOWED_HOSTS
+
+The web panel and API now only answer to IP addresses, `localhost` and the host names listed in `ALLOWED_HOSTS`; any other name gets `400 Unknown host name`. This keeps a web page on another site from reaching the API by pointing its own domain at your server.
+
+**To upgrade:** if you open Cinegram by IP (`http://192.168.1.10:5173`), nothing changes. If you open it by name (a local DNS name, a Tailscale MagicDNS name, a reverse proxy that keeps the `Host` header), add those names to `.env`, e.g. `ALLOWED_HOSTS=nas.lan,*.ts.net`, and run `docker compose up -d`. `ALLOWED_HOSTS=*` restores the old behaviour.
+
+The API also refuses changes (`POST`, `PATCH`, `DELETE`) that a browser marks as coming from another site, and `PATCH /api/collections/{id}` ignores `local_path`. Neither affects the web panel itself or scripts calling the API with curl.
+
 ## v3.1.0: one appdata volume
 
 `./appdata/bot-net` and `./appdata/backend` were v2 names for what is now one service. `docker-compose.yml` mounts `./appdata` at `/data` instead, with the database in `./appdata/db`. Paths inside the container don't change, so this only moves folders on the host.

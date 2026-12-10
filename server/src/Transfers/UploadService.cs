@@ -94,6 +94,7 @@ public class UploadService
     private readonly DataPaths _paths;
     private readonly TelegramOptions _telegram;
     private readonly IReadOnlyList<PathMapping> _pathMappings;
+    private readonly LibraryPaths _library;
     private readonly TransferCancellation _cancellation;
 
     /// <summary>
@@ -107,11 +108,12 @@ public class UploadService
 
     public UploadService(WTelegram.Bot bot, Catalog catalog, TransferTasks tasks, TaskQueue queue,
         TransferTuning tuning, DataPaths paths, TelegramOptions telegram, JellyfinSettings jellyfin,
-        TransferCancellation cancellation, UserClientService? userClient = null, UploadEchoRegistry? echoes = null)
+        LibraryPaths library, TransferCancellation cancellation, UserClientService? userClient = null, UploadEchoRegistry? echoes = null)
     {
         _cancellation = cancellation;
         _telegram = telegram;
         _pathMappings = jellyfin.PathMappings;
+        _library = library;
         _tuning = tuning;
         _paths = paths;
         _bot = bot;
@@ -171,6 +173,9 @@ public class UploadService
             // 1. Translate the path Jellyfin reported into a container path
             var mapped = PathTranslator.TryTranslate(task.Path, _pathMappings, out var localPath);
             Log.Info($"[Uploader] Translated path: {task.Path} -> {localPath}");
+
+            if (!UploadSourcePath.TryResolve(task.Path, _pathMappings, _library, out localPath))
+                throw new Exception($"Refusing to upload {task.Path}: it is not inside a mapped Jellyfin library.");
 
             if (!File.Exists(localPath) && !Directory.Exists(localPath))
             {
@@ -237,9 +242,9 @@ public class UploadService
                 string? technicalMetadata = null;
                 try
                 {
-                    technicalMetadata = await MediaProbe.ReadMetadataAsync(videoFile);
+                    technicalMetadata = await MediaProbe.ReadMetadataAsync(videoFile, ct);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     Log.Error($"[Uploader] Failed to extract metadata for {videoFile}: {ex.Message}");
                 }

@@ -11,29 +11,33 @@ public static class MediaNaming
     /// Builds the " - [tag]" part of a filename out of the quality and an optional
     /// version suffix. Jellyfin reads whatever follows the dash as the version name, so
     /// two collections of the same movie can share a folder and show up as alternate
-    /// versions instead of overwriting each other.
+    /// versions instead of overwriting each other. Both parts are free text, so both are
+    /// sanitized: the tag can never add a folder or step out of one.
     /// </summary>
     /// <param name="quality">Quality label of the collection, e.g. "1080p".</param>
     /// <param name="nameSuffix">Version suffix chosen when queueing the download.</param>
     /// <returns>The tag to append before the extension, empty if there is nothing to add.</returns>
     public static string BuildVersionTag(string? quality, string? nameSuffix)
     {
-        var parts = new[] { quality?.Trim(), SanitizeSuffix(nameSuffix) }
+        var parts = new[] { SanitizeSuffix(quality), SanitizeSuffix(nameSuffix) }
             .Where(part => !string.IsNullOrWhiteSpace(part));
         var tag = string.Join(" ", parts);
         return tag.Length == 0 ? "" : $" - [{tag}]";
     }
 
     /// <summary>
-    /// Strips path-hostile characters and brackets from a user provided suffix, collapses
+    /// Strips path-hostile characters (separators of any platform, NUL) and brackets from a
+    /// user provided tag part, shortens runs of dots so ".." cannot appear, collapses
     /// whitespace and caps its length.
     /// </summary>
     public static string SanitizeSuffix(string? nameSuffix)
     {
         if (string.IsNullOrWhiteSpace(nameSuffix)) return "";
 
-        var invalid = Path.GetInvalidFileNameChars().Concat(['[', ']']).ToArray();
-        var cleaned = new string(nameSuffix.Where(c => !invalid.Contains(c)).ToArray());
+        var invalid = Path.GetInvalidFileNameChars().Concat(['/', '\\', '\0', '[', ']']).ToHashSet();
+        var cleaned = new string(nameSuffix.Where(c => !invalid.Contains(c) && !char.IsControl(c)).ToArray());
+        while (cleaned.Contains("..", StringComparison.Ordinal))
+            cleaned = cleaned.Replace("..", ".", StringComparison.Ordinal);
         cleaned = string.Join(" ", cleaned.Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
         return cleaned.Length > MaxSuffixLength ? cleaned[..MaxSuffixLength].TrimEnd() : cleaned;
