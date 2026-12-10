@@ -9,9 +9,10 @@ namespace Cinegram.TelegramBot;
 /// Wraps a WTelegram.Client user session alongside the bot.
 /// Used for file transfers when the owner has Telegram Premium (4 GB limit, higher speed).
 /// The session is created out of band by <see cref="Cinegram.TelegramBot.ConsoleAuth"/>; this service only
-/// restores it, because Telegram invalidates login codes sent through a chat.
+/// restores it, because Telegram invalidates login codes sent through a chat. The state is live:
+/// <see cref="AccountHeartbeat"/> keeps checking the session and resumes it again when it breaks.
 /// </summary>
-public class UserClientService : IBotChatHistory, IDisposable
+public class UserClientService : IBotChatHistory, IAccountConnection, IDisposable
 {
     private WTelegram.Client? _client;
     private Stream? _sessionStream;
@@ -21,14 +22,30 @@ public class UserClientService : IBotChatHistory, IDisposable
 
     private int _apiId;
     private string _apiHash = "";
+    private string? _botUsername;
+    private readonly SemaphoreSlim _resumeGate = new(1, 1);
+    private long _lastAnswerTicks;
 
     private const int DefaultParallelTransfers = 8;
 
     /// <summary>How long the extra download connections stay open once no download is using them.</summary>
     private static readonly TimeSpan ExtraConnectionIdleTimeout = TimeSpan.FromMinutes(5);
 
+    /// <summary>How long resuming the session may take before it counts as failed.</summary>
+    private static readonly TimeSpan ResumeTimeout = TimeSpan.FromMinutes(2);
+
     public bool IsAuthenticated { get; private set; }
     public bool IsPremium { get; private set; }
+
+    /// <summary>When Telegram last answered the account; null while no session has been restored.</summary>
+    public DateTimeOffset? LastAnswer
+    {
+        get
+        {
+            var ticks = Interlocked.Read(ref _lastAnswerTicks);
+            return ticks == 0 ? null : new DateTimeOffset(ticks, TimeSpan.Zero);
+        }
+    }
 
     /// <summary>What the last attempt to resume the saved session found.</summary>
     public AccountSession Session { get; private set; } = AccountSession.NotChecked;
@@ -84,30 +101,77 @@ public class UserClientService : IBotChatHistory, IDisposable
     /// </summary>
     public async Task<bool> TryResumeSessionAsync(int apiId, string apiHash, string botUsername)
     {
+        await _resumeGate.WaitAsync();
+        try
+        {
+            _apiId = apiId;
+            _apiHash = apiHash;
+            _botUsername = botUsername;
+            return await ResumeAsync(botUsername);
+        }
+        finally
+        {
+            _resumeGate.Release();
+        }
+    }
+
+    /// <summary>Resumes the session again with what the startup resumed it with.</summary>
+    public async Task<bool> ReconnectAsync(CancellationToken ct)
+    {
+        await _resumeGate.WaitAsync(ct);
+        try
+        {
+            if (_botUsername is not { } botUsername)
+                return false;
+            return await ResumeAsync(botUsername);
+        }
+        finally
+        {
+            _resumeGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Asks for the account's own user, which only an authorized session can, and keeps its
+    /// Premium flag current with the answer.
+    /// </summary>
+    public async Task ProbeAsync(TimeSpan timeout, CancellationToken ct)
+    {
+        var (client, _) = EnsureReady();
+        var users = await client.Users_GetUsers(InputUser.Self).WaitAsync(timeout, ct);
+        if (users.FirstOrDefault() is User me)
+            IsPremium = (me.flags & User.Flags.premium) != 0;
+        MarkAnswered();
+    }
+
+    private void MarkAnswered() => Interlocked.Exchange(ref _lastAnswerTicks, DateTimeOffset.UtcNow.UtcTicks);
+
+    private async Task<bool> ResumeAsync(string botUsername)
+    {
+        IsAuthenticated = false;
+        DisposeClient();
+
         if (!File.Exists(_sessionPath))
         {
             Session = AccountSession.Missing;
             return false;
         }
 
-        _apiId = apiId;
-        _apiHash = apiHash;
-
-        // Read before the client takes the file for itself: extra download connections are built
-        // from these bytes, and the client holds the file without sharing it.
-        _sessionSnapshot = await File.ReadAllBytesAsync(_sessionPath);
-
-        _sessionStream = File.Open(_sessionPath, FileMode.Open, FileAccess.ReadWrite);
-        _client = new WTelegram.Client(ConfigFunc, _sessionStream);
-        _tuning.Apply(_client, "UserClient", DefaultParallelTransfers);
-
         try
         {
-            var user = await _client.LoginUserIfNeeded();
+            // Read before the client takes the file for itself: extra download connections are built
+            // from these bytes, and the client holds the file without sharing it.
+            _sessionSnapshot = await File.ReadAllBytesAsync(_sessionPath);
+
+            _sessionStream = File.Open(_sessionPath, FileMode.Open, FileAccess.ReadWrite);
+            _client = new WTelegram.Client(ConfigFunc, _sessionStream);
+            _tuning.Apply(_client, "UserClient", DefaultParallelTransfers);
+
+            var user = await _client.LoginUserIfNeeded().WaitAsync(ResumeTimeout);
 
             // The account and the bot are the two participants of the same private chat, which
             // is where every file is stored. Without that peer the account has nothing to say.
-            var resolved = await _client.Contacts_ResolveUsername(botUsername.TrimStart('@'));
+            var resolved = await _client.Contacts_ResolveUsername(botUsername.TrimStart('@')).WaitAsync(ResumeTimeout);
             var botUser = resolved.users.Values.First();
             _botPeer = new InputPeerUser(botUser.id, botUser.access_hash);
 
@@ -119,12 +183,14 @@ public class UserClientService : IBotChatHistory, IDisposable
             IsPremium = (user.flags & User.Flags.premium) != 0;
             Session = AccountSession.Restored;
             SessionProblem = null;
+            MarkAnswered();
             Log.Info($"[UserClient] Session restored. Premium={IsPremium}, chat with @{botUsername} resolved.");
             return true;
         }
         catch (Exception ex)
         {
             Log.Info($"[UserClient] Session resume failed: {ex.Message}");
+            IsAuthenticated = false;
             DisposeClient();
             Session = AccountSession.Failed;
             SessionProblem = ex.Message;
@@ -163,9 +229,9 @@ public class UserClientService : IBotChatHistory, IDisposable
     /// </summary>
     public async Task<HistoryPage> GetPageAsync(int offsetId, int limit, CancellationToken ct)
     {
-        EnsureReady();
+        var (client, botPeer) = EnsureReady();
 
-        var history = await _client!.Messages_GetHistory(_botPeer!, offset_id: offsetId, limit: limit)
+        var history = await client.Messages_GetHistory(botPeer, offset_id: offsetId, limit: limit)
             .WaitAsync(ct);
         return ToPage(history);
     }
@@ -173,10 +239,10 @@ public class UserClientService : IBotChatHistory, IDisposable
     /// <summary>Reads a page of the chat with the bot made of the messages sent before a moment.</summary>
     public async Task<HistoryPage> GetPageBeforeDateAsync(DateTime beforeUtc, int limit, CancellationToken ct)
     {
-        EnsureReady();
+        var (client, botPeer) = EnsureReady();
 
-        var history = await _client!.Messages_GetHistory(
-                _botPeer!, offset_date: DateTime.SpecifyKind(beforeUtc, DateTimeKind.Utc), limit: limit)
+        var history = await client.Messages_GetHistory(
+                botPeer, offset_date: DateTime.SpecifyKind(beforeUtc, DateTimeKind.Utc), limit: limit)
             .WaitAsync(ct);
         return ToPage(history);
     }
@@ -210,14 +276,14 @@ public class UserClientService : IBotChatHistory, IDisposable
         string mimeType,
         Action<long, long>? onProgress = null)
     {
-        EnsureReady();
+        var (client, botPeer) = EnsureReady();
 
         WTelegram.Client.ProgressCallback? cb = onProgress != null
             ? (transmitted, total) => onProgress(transmitted, total)
             : null;
 
-        var inputFile = await _client!.UploadFileAsync(filePath, cb);
-        var sent = await _client.SendMediaAsync(_botPeer!, fileName, inputFile, mimeType);
+        var inputFile = await client.UploadFileAsync(filePath, cb);
+        var sent = await client.SendMediaAsync(botPeer, fileName, inputFile, mimeType);
         return sent.id;
     }
 
@@ -226,7 +292,7 @@ public class UserClientService : IBotChatHistory, IDisposable
     /// Returns null if the message doesn't exist or has no document.
     /// </summary>
     public Task<Document?> GetDocumentFromBotChatAsync(int messageId) =>
-        GetDocumentAsync(_botPeer!, messageId);
+        GetDocumentAsync(EnsureReady().BotPeer, messageId);
 
     /// <summary>
     /// Fetches a document from Saved Messages by message ID, for the handful of files older
@@ -237,9 +303,9 @@ public class UserClientService : IBotChatHistory, IDisposable
 
     private async Task<Document?> GetDocumentAsync(InputPeer peer, int messageId)
     {
-        EnsureReady();
+        var (client, _) = EnsureReady();
 
-        var result = await _client!.GetMessages(
+        var result = await client.GetMessages(
             peer,
             new InputMessage[] { new InputMessageID { id = messageId } }
         );
@@ -256,13 +322,13 @@ public class UserClientService : IBotChatHistory, IDisposable
     /// </summary>
     public async Task DownloadDocumentAsync(Document doc, Stream output, Action<long, long>? onProgress = null)
     {
-        EnsureReady();
+        var (client, _) = EnsureReady();
 
         WTelegram.Client.ProgressCallback? cb = onProgress != null
             ? (transmitted, total) => onProgress(transmitted, total)
             : null;
 
-        await _client!.DownloadFileAsync(doc, output, progress: cb);
+        await client.DownloadFileAsync(doc, output, progress: cb);
     }
 
     /// <summary>
@@ -277,7 +343,7 @@ public class UserClientService : IBotChatHistory, IDisposable
     public async Task DownloadDocumentToFileAsync(Document doc, string destinationPath, Action<long, long>? onProgress = null,
         CancellationToken ct = default)
     {
-        EnsureReady();
+        var (client, _) = EnsureReady();
 
         var connections = _tuning.PremiumConnections;
         var pool = _extraConnections;
@@ -291,7 +357,7 @@ public class UserClientService : IBotChatHistory, IDisposable
         {
             try
             {
-                var readers = new List<IFilePartReader> { await TelegramPartReader.CreateAsync(_client!, doc) };
+                var readers = new List<IFilePartReader> { await TelegramPartReader.CreateAsync(client, doc) };
                 var readerConnections = new List<WTelegram.Client?> { null };
                 foreach (var extra in lease.Connections)
                 {
@@ -369,10 +435,14 @@ public class UserClientService : IBotChatHistory, IDisposable
         }
     }
 
-    private void EnsureReady()
+    /// <summary>The client and the bot chat as they are now; a resume that runs meanwhile replaces both.</summary>
+    private (WTelegram.Client Client, InputPeerUser BotPeer) EnsureReady()
     {
-        if (!IsAuthenticated || _client == null || _botPeer == null)
+        var client = _client;
+        var botPeer = _botPeer;
+        if (!IsAuthenticated || client == null || botPeer == null)
             throw new InvalidOperationException("User client is not authenticated.");
+        return (client, botPeer);
     }
 
     public void Dispose() => DisposeClient();

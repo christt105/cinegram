@@ -22,6 +22,7 @@ public class BotDispatcher
     private readonly PendingActionHandler _pendingActionHandler;
     private readonly UploadEchoRegistry _uploadEchoes;
     private readonly TelegramOptions _telegram;
+    private int _handlersConnected;
 
     public BotDispatcher(WTelegram.Bot bot, CommandHandler commandHandler, CallbackQueryHandler callbackQueryHandler,
         FileHandler fileHandler, MessageHandler messageHandler, PendingActionHandler pendingActionHandler,
@@ -39,7 +40,12 @@ public class BotDispatcher
 
     private WTelegram.Bot Bot { get; }
 
-    public async Task InitBot()
+    /// <summary>
+    /// Logs the bot in, drops what piled up while it was down, registers the "/" menu and connects
+    /// the update handlers, once however many times a failed startup calls this again.
+    /// </summary>
+    /// <returns>The bot's username.</returns>
+    public async Task<string> ConnectAsync()
     {
         var me = await Bot.GetMe();
         Log.Info($"Bot connected as @{me.Username}");
@@ -49,14 +55,19 @@ public class BotDispatcher
         // Register the command list so it shows up in Telegram's "/" autocomplete menu.
         await Bot.SetMyCommands(_commandHandler.GetMenuCommands());
 
-        await Bot.SendMessage(_telegram.OwnerUserId, "Bot started");
-
-        Bot.OnMessage += HandleMessage;
-        Bot.OnUpdate += HandleUpdate;
-        Bot.OnError += HandleError;
+        if (Interlocked.Exchange(ref _handlersConnected, 1) == 0)
+        {
+            Bot.OnMessage += HandleMessage;
+            Bot.OnUpdate += HandleUpdate;
+            Bot.OnError += HandleError;
+        }
 
         Log.Info("Bot initialized. Waiting for updates...");
+        return me.Username!;
     }
+
+    public async Task GreetOwnerAsync(CancellationToken ct) =>
+        await Bot.SendMessage(_telegram.OwnerUserId, "Bot started").WaitAsync(ct);
 
     public async Task HandleMessage(Message msg, UpdateType type)
     {
