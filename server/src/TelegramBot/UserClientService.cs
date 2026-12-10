@@ -159,8 +159,6 @@ public class UserClientService : IBotChatHistory, IAccountConnection, IDisposabl
 
         try
         {
-            // Read before the client takes the file for itself: extra download connections are built
-            // from these bytes, and the client holds the file without sharing it.
             _sessionSnapshot = await File.ReadAllBytesAsync(_sessionPath);
 
             _sessionStream = File.Open(_sessionPath, FileMode.Open, FileAccess.ReadWrite);
