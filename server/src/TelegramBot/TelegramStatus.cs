@@ -22,7 +22,10 @@ public sealed class TelegramStatus
     /// <summary>When the bot entered <see cref="Current"/>.</summary>
     public DateTimeOffset Since { get; private set; } = DateTimeOffset.UtcNow;
 
-    /// <summary>Why the bot is <see cref="State.Failed"/> or <see cref="State.Disabled"/>.</summary>
+    /// <summary>
+    /// Why the bot is <see cref="State.Failed"/> or <see cref="State.Disabled"/>, or, while it is
+    /// still <see cref="State.Starting"/>, what the startup is retrying.
+    /// </summary>
     public string? Problem { get; private set; }
 
     public bool IsReady => Current == State.Ready;
@@ -32,6 +35,13 @@ public sealed class TelegramStatus
     public void MarkFailed(string problem) => Settle(State.Failed, problem);
 
     public void MarkDisabled(string problem) => Settle(State.Disabled, problem);
+
+    /// <summary>A startup step failed and will be tried again; the bot stays <see cref="State.Starting"/>.</summary>
+    public void MarkRetrying(string problem)
+    {
+        if (Current == State.Starting)
+            Problem = problem;
+    }
 
     /// <summary>Waits until the bot has started (true) or will not start (false).</summary>
     public Task<bool> WaitUntilSettledAsync(CancellationToken ct) => _settled.Task.WaitAsync(ct);

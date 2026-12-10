@@ -23,7 +23,7 @@
       <div v-if="report.account" class="status-row">
         <div class="status-main">
           <span class="label">Account session</span>
-          <span class="value" :class="`tone-${accountTone[report.account.session]}`">{{ accountLabel }}</span>
+          <span class="value" :class="`tone-${accountStateTone}`">{{ accountLabel }}</span>
         </div>
         <p v-if="report.account.problem" class="status-detail">{{ report.account.problem }}</p>
       </div>
@@ -141,8 +141,14 @@ const jellyfinTone = computed<Tone>(() => {
 
 const accountLabel = computed(() => {
   const account = report.value!.account!;
+  if (account.session === 'restored' && account.answering === false) return 'Not answering';
   const label = accountStateLabel[account.session];
   return account.session === 'restored' && account.premium ? `${label} (Premium)` : label;
+});
+
+const accountStateTone = computed<Tone>(() => {
+  const account = report.value!.account!;
+  return account.session === 'restored' && account.answering === false ? 'bad' : accountTone[account.session];
 });
 
 let clock: ReturnType<typeof setInterval> | null = null;
