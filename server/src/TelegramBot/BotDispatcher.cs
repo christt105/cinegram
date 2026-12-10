@@ -66,6 +66,12 @@ public class BotDispatcher
             return;
         }
 
+        if (!BotChatFilter.Accepts(msg.Chat.Type))
+        {
+            Log.Info($"Ignoring message {msg.MessageId} from a {msg.Chat.Type} chat; the bot only works in private chats.");
+            return;
+        }
+
         if (msg.Document != null || msg.Video != null)
         {
             // A file the account uploaded arrives here as an ordinary incoming document. The
@@ -124,6 +130,12 @@ public class BotDispatcher
                 if (callback.From == null || !_telegram.IsAllowed(callback.From.Id))
                 {
                     Log.Info($"User {callback.From?.Username} with ID({callback.From?.Id}) is not allowed.");
+                    return;
+                }
+
+                if (!BotChatFilter.Accepts(callback.Message?.Chat.Type))
+                {
+                    Log.Info($"Ignoring callback query {callback.Id} outside a private chat.");
                     return;
                 }
 

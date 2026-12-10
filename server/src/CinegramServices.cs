@@ -34,6 +34,7 @@ public static class CinegramServices
         services.AddSingleton(settings.Transfers);
         services.AddSingleton(settings.Tmdb);
         services.AddSingleton(settings.Jellyfin);
+        services.AddSingleton(settings.WebAccess);
 
         services.AddDbContextFactory<CinegramDb>(options => options.UseSqlite(CinegramDb.ConnectionString(settings.Paths.Database)));
         services.AddSingleton<ITmdbLookup>(sp =>

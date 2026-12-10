@@ -114,6 +114,15 @@ public class JellyfinProxyTests : IAsyncDisposable
     [InlineData("/api/jellyfin/Users/%2E%2E/System/Configuration")]
     [InlineData("/api/jellyfin/Users%2F..%2FSystem%2FConfiguration")]
     [InlineData("/api/jellyfin/Items/a.b")]
+    [InlineData("/api/jellyfin/Items/x/Download")]
+    [InlineData("/api/jellyfin/Items/x/File")]
+    [InlineData("/api/jellyfin/Items/x")]
+    [InlineData("/api/jellyfin/Items/x/Images/Backdrop")]
+    [InlineData("/api/jellyfin/Users/u/Items/x/Download")]
+    [InlineData("/api/jellyfin/Users/u")]
+    [InlineData("/api/jellyfin/Shows/x/Seasons/y")]
+    [InlineData("/api/jellyfin/Shows/x/NextUp")]
+    [InlineData("/api/jellyfin/Videos/x/stream")]
     public async Task Get_RejectsPathsOutsideTheReadEndpoints(string path)
     {
         using var http = await StartAsync();
@@ -122,6 +131,23 @@ public class JellyfinProxyTests : IAsyncDisposable
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Empty(_jellyfin.Requests);
+    }
+
+    [Theory]
+    [InlineData("Users")]
+    [InlineData("Items?userId=u&recursive=true")]
+    [InlineData("Items/abc123/Images/Primary?tag=t&maxWidth=400")]
+    [InlineData("Users/u1/Items/abc123?Fields=Path,Overview")]
+    [InlineData("Shows/abc123/Seasons?userId=u1")]
+    [InlineData("Shows/abc123/Episodes?seasonId=s1&userId=u1")]
+    public async Task Get_ForwardsEachRequestTheWebMakes(string path)
+    {
+        using var http = await StartAsync();
+
+        using var response = await http.GetAsync($"/api/jellyfin/{path}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal($"http://jellyfin:8096/{path}", Assert.Single(_jellyfin.Requests).RequestUri!.ToString());
     }
 
     [Fact]

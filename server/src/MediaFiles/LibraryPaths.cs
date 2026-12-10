@@ -23,20 +23,23 @@ public sealed record LibraryPaths(string MoviesDir, string ShowsDir, string Down
     public bool TryResolveInsideLibrary(string path, out string fullPath)
     {
         fullPath = "";
-        if (string.IsNullOrWhiteSpace(path)) return false;
+        if (string.IsNullOrWhiteSpace(path) || path.Contains('\0')) return false;
 
         fullPath = Path.GetFullPath(path);
+        var resolved = fullPath;
+        return Roots().Any(root => IsInside(resolved, root));
+    }
 
-        foreach (var root in Roots())
-        {
-            var fullRoot = Path.GetFullPath(root);
-            if (!fullRoot.EndsWith(Path.DirectorySeparatorChar))
-                fullRoot += Path.DirectorySeparatorChar;
+    /// <summary>
+    /// Whether <paramref name="fullPath"/>, already resolved with <see cref="Path.GetFullPath(string)"/>,
+    /// lies strictly below <paramref name="root"/>.
+    /// </summary>
+    public static bool IsInside(string fullPath, string root)
+    {
+        var fullRoot = Path.GetFullPath(root);
+        if (!fullRoot.EndsWith(Path.DirectorySeparatorChar))
+            fullRoot += Path.DirectorySeparatorChar;
 
-            if (fullPath.StartsWith(fullRoot, StringComparison.Ordinal))
-                return true;
-        }
-
-        return false;
+        return fullPath.StartsWith(fullRoot, StringComparison.Ordinal);
     }
 }

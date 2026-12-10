@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Cinegram.Infrastructure;
 using Cinegram.Library;
 using Cinegram.MediaFiles;
@@ -83,28 +82,34 @@ public sealed class DownloadFinisher(LibraryPaths library, DownloadLiveTracker? 
         }
     }
 
+    private const UnixFileMode SharedDirectory =
+        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+        UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
+        UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+
+    private const UnixFileMode SharedFile =
+        UnixFileMode.UserRead | UnixFileMode.UserWrite |
+        UnixFileMode.GroupRead | UnixFileMode.GroupWrite |
+        UnixFileMode.OtherRead | UnixFileMode.OtherWrite;
+
     private void SetPermissions(string path)
     {
+        if (OperatingSystem.IsWindows()) return;
+
         try
         {
             var finalDir = Path.GetDirectoryName(path)!;
-            Chmod("777", finalDir);
-            Chmod("666", path);
+            File.SetUnixFileMode(finalDir, SharedDirectory);
+            File.SetUnixFileMode(path, SharedFile);
 
             var parentDir = Path.GetDirectoryName(finalDir);
             if (parentDir != null && parentDir != library.ShowsDir && parentDir != library.MoviesDir)
-                Chmod("777", parentDir);
+                File.SetUnixFileMode(parentDir, SharedDirectory);
         }
         catch (Exception ex)
         {
             Log.Error($"[Downloader] Failed to set permissions for {path}", ex);
         }
-    }
-
-    private static void Chmod(string mode, string path)
-    {
-        var info = new ProcessStartInfo("chmod", $"{mode} \"{path}\"") { UseShellExecute = false, CreateNoWindow = true };
-        Process.Start(info)?.WaitForExit();
     }
 
     private static void WriteNfos(DownloadJob task, VideoPlacement placement)

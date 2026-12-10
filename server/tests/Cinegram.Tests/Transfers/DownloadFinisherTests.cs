@@ -237,4 +237,59 @@ public class DownloadFinisherTests : IDisposable
         Assert.Contains("no episode number in Cruel mar.avi, Nueva sangre.avi", error.Message);
         Assert.Empty(LibraryFiles());
     }
+
+    [Fact]
+    public async Task A_movie_whose_quality_climbs_out_of_the_library_stays_in_its_folder()
+    {
+        Video(_temp, "Origen.2010.1080p.mkv", 5_000);
+        var job = new DownloadJob
+        {
+            TaskId = 42, CollectionId = 7, MediaType = "movie", Title = "Origen", Year = 2010, TmdbId = 27205,
+            Quality = "1080p/../../../x", Files = [],
+        };
+
+        var finished = await _finisher.FinishAsync(job, _temp, null, CancellationToken.None);
+
+        Assert.Equal(Path.Combine(_library.MoviesDir, "Origen (2010) [tmdbid-27205]", "Origen (2010) - [1080p.x].mkv"),
+            finished.LocalPath);
+        Assert.Equal([Path.Combine("movies", "Origen (2010) [tmdbid-27205]", "Origen (2010) - [1080p.x].mkv")], LibraryFiles());
+    }
+
+    [Fact]
+    public async Task An_archive_with_quotes_and_spaces_in_its_name_is_extracted()
+    {
+        Video(_source, "It's \"Origen\" 2010.mkv", 30_000);
+        Split("7z", "It's \"Origen\" -y.7z", "It's \"Origen\" 2010.mkv");
+        var job = new DownloadJob
+        {
+            TaskId = 42, CollectionId = 7, MediaType = "movie", Title = "Origen", Year = 2010, TmdbId = 27205,
+            Quality = "1080p", Files = [],
+        };
+
+        var finished = await _finisher.FinishAsync(job, _temp, null, CancellationToken.None);
+
+        Assert.Equal(Path.Combine(_library.MoviesDir, "Origen (2010) [tmdbid-27205]", "Origen (2010) - [1080p].mkv"),
+            finished.LocalPath);
+        Assert.Equal(30_000, new FileInfo(finished.LocalPath!).Length);
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task A_placed_video_and_its_folder_are_shared_without_running_chmod()
+    {
+        Video(_temp, "Origen.2010.1080p.mkv", 5_000);
+        var job = new DownloadJob
+        {
+            TaskId = 42, CollectionId = 7, MediaType = "movie", Title = "Origen", Year = 2010, TmdbId = 27205,
+            Quality = "1080p", Files = [],
+        };
+
+        var finished = await _finisher.FinishAsync(job, _temp, null, CancellationToken.None);
+
+        var all = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.GroupWrite |
+                  UnixFileMode.OtherRead | UnixFileMode.OtherWrite;
+        var execute = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+        Assert.Equal(all, File.GetUnixFileMode(finished.LocalPath!));
+        Assert.Equal(all | execute, File.GetUnixFileMode(Path.GetDirectoryName(finished.LocalPath!)!));
+    }
 }

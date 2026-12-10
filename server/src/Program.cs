@@ -31,6 +31,7 @@ var app = builder.Build();
 if (!await DatabaseSchema.RunAsync(settings.Paths.Database, CancellationToken.None))
     return 1;
 
+app.UseMiddleware<LanRequestGuard>();
 app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = WebCache.Apply });
 
