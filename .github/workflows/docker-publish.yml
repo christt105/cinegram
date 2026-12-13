@@ -21,6 +21,9 @@ jobs:
     needs: tests
     runs-on: ubuntu-latest
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('docker-pr-{0}', github.event.pull_request.number) || format('docker-run-{0}', github.run_id) }}
+      cancel-in-progress: false
 
     steps:
       - name: Checkout code
@@ -43,6 +46,27 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
+      - name: Compute PR build number
+        id: prbuild
+        if: github.event_name == 'pull_request'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          image="ghcr.io/${REPO,,}"
+          k=0
+          while true; do
+            if out=$(docker buildx imagetools inspect "${image}:pr-${PR_NUMBER}.${k}" 2>&1); then
+              k=$((k + 1))
+            elif grep -qiE 'not found|manifest unknown|name unknown' <<<"$out"; then
+              break
+            else
+              echo "$out" >&2
+              exit 1
+            fi
+          done
+          echo "k=${k}" >> "$GITHUB_OUTPUT"
+
       - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@v5
@@ -55,6 +79,7 @@ jobs:
             type=semver,pattern=v{{major}}.{{minor}}
             type=semver,pattern=v{{major}}
             type=ref,event=pr
+            type=raw,value=pr-${{ github.event.pull_request.number }}.${{ steps.prbuild.outputs.k }},enable=${{ github.event_name == 'pull_request' }}
             type=raw,value=latest,enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') }}
 
       - name: Build and push Docker image
