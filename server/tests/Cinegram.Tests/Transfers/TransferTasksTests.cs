@@ -14,6 +14,7 @@ using Microsoft.Extensions.Logging;
 using Xunit;
 using Cinegram.Data;
 using Cinegram.Jellyfin;
+using Cinegram.MediaFiles;
 using Cinegram.Tests.Data;
 using Cinegram.Tests.Jellyfin;
 using Cinegram.Transfers;
@@ -45,6 +46,7 @@ public class TransferTasksTests : IAsyncLifetime
         builder.Services.AddSingleton<TransferTasks>();
         builder.Services.AddSingleton<SeriesVersions>();
         builder.Services.AddSingleton(new JellyfinSettings(null, null, [new PathMapping("/jellyfin/media", _dir)]));
+        builder.Services.AddSingleton(new LibraryPaths("/media/movies", "/media/shows", "/media/downloads"));
         builder.Services.AddSingleton(new JellyfinSeriesDirectory(new StubJellyfinClient(() => _jellyfinSeries)));
         builder.Services.AddSingleton<TransferListing>();
         _app = builder.Build();
@@ -585,6 +587,20 @@ public class TransferTasksTests : IAsyncLifetime
         Assert.Empty(await _tasks.ListUploadsAsync());
     }
 
+    [Theory]
+    [InlineData("/data/user_client.session")]
+    [InlineData("/jellyfin/media/../../etc/passwd")]
+    [InlineData("/media/movies/../../data/db/database.db")]
+    [InlineData("relative/movie.mkv")]
+    public async Task EnqueueUpload_RefusesAPathOutsideTheMappedLibraries(string path)
+    {
+        var response = await _http.PostAsJsonAsync("/uploads/enqueue",
+            new { jellyfin_id = "jf-1", media_type = "movie", path, title = "Mugen Train" });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        Assert.Empty(await _tasks.ListUploadsAsync());
+    }
+
     [Fact]
     public async Task UploadQueue_ListsActiveAndFailedUploads()
     {
@@ -767,7 +783,7 @@ public class TransferTasksTests : IAsyncLifetime
                      ("jf-movie", 1429, "movie"),
                  })
             await _http.PostAsJsonAsync("/uploads/enqueue",
-                new { jellyfin_id = id, tmdb_id = tmdb, media_type = type, path = "/nowhere", title = id });
+                new { jellyfin_id = id, tmdb_id = tmdb, media_type = type, path = "/media/shows/nowhere", title = id });
 
         var history = (await Json(await _http.GetAsync("/tasks/uploads"))).EnumerateArray().ToList();
 

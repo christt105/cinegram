@@ -34,7 +34,7 @@ public class AddCommand : ICommand
         }
 
         await bot.SendMessage(msg.Chat.Id, 
-            "➕ <b>Add Movie or Series Manually</b>\n\nType the name of what you want to search on TMDB (or type /cancel to abort):",
+            "➕ <b>Add Movie or Series Manually</b>\n\nType the name of what you want to search on TMDB:",
             parseMode: Telegram.Bot.Types.Enums.ParseMode.Html);
 
         await _pendingActions.SetPendingAction(new PendingActionHandler.PendingAction(

@@ -132,6 +132,7 @@ All configuration lives in `.env` (see `.env.example` for the template).
 | `DATABASE_BACKUP_RETAIN` | How many backup sets to keep in `DATABASE_BACKUP_DIR`; older ones are deleted as new ones land (defaults `14`). `0` or negative keeps every set. |
 | `PUID` / `PGID`         | User/group IDs the container runs as, so they can write to the host media directories (defaults `1000:1000`). |
 | `WEB_PORT`              | Host port for the web panel (defaults `5173`). Change it if the port is already in use.          |
+| `ALLOWED_HOSTS`         | Host names the web panel and API answer to, besides IP addresses and `localhost`, which always work. Comma-separated; `*.example.com` covers a domain and its subdomains, `*` turns the check off. Set it when you open Cinegram by name (e.g. `nas.lan` or a Tailscale MagicDNS name). |
 | `CINEGRAM_TAG`          | Image tag to deploy (defaults `latest`; pin to an exact release like `v1.2.0`, to a major line like `v1` to auto-track its patches/minors, or to `pr-18` to try a pull request). |
 
 ## Path mapping
@@ -250,7 +251,13 @@ Collections in the catalogue payloads carry `local_exists`, true only when `loca
 
 ## Security
 
-Cinegram has **no built-in authentication** on the web panel or its API: anyone who can reach `WEB_PORT` can browse and modify the library, and read your Jellyfin library through the `/api/jellyfin` proxy (read-only, limited to items, users and shows). Only the Telegram bot is access-controlled (via `TELEGRAM_AUTH_USER_ID`). Do **not** expose `WEB_PORT` directly to the internet. Keep them on your LAN and reach them through a VPN, or put them behind a reverse proxy that adds authentication and TLS.
+Cinegram has **no built-in authentication** on the web panel or its API: anyone who can reach `WEB_PORT` can browse and modify the library, and read your Jellyfin library through the `/api/jellyfin` proxy (read-only, limited to the six requests the web makes: users, items, an item's poster, one item, a show's seasons and its episodes). Only the Telegram bot is access-controlled (via `TELEGRAM_AUTH_USER_ID`), and it only answers in private chats. Do **not** expose `WEB_PORT` directly to the internet. Keep them on your LAN and reach them through a VPN, or put them behind a reverse proxy that adds authentication and TLS.
+
+Without a login, Cinegram still refuses what a malicious web page open in a browser on your LAN could try:
+- A request that changes something (anything but `GET`) gets `403` when the browser marks it as coming from another site (`Sec-Fetch-Site`, or an `Origin` that is not the host). curl and scripts, which send neither header, are not affected.
+- A request for a host name that is not an IP address, `localhost` or listed in `ALLOWED_HOSTS` gets `400`, so a site cannot reach the API by pointing its own domain at your server.
+
+File and folder names that come from outside are not trusted either: a Telegram file name is reduced to its last path component, the quality and version suffix cannot add or leave a folder in the final name, an upload only reads from inside a mapped Jellyfin library, "Delete local copy" only deletes video files inside the library, and `local_path` can no longer be set through the API. `7z` and `ffprobe` receive each argument separately, and `ffprobe` is killed after two minutes. The account session file is kept at mode `0600`.
 
 ## Forwarding does not copy the file
 

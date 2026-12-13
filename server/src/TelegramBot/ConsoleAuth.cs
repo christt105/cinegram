@@ -1,4 +1,5 @@
 using System.Text;
+using Cinegram.Infrastructure;
 using TL;
 
 namespace Cinegram.TelegramBot;
@@ -37,7 +38,7 @@ public static class ConsoleAuth
 
         try
         {
-            await using (var sessionStream = File.Open(stagingPath, FileMode.Create, FileAccess.ReadWrite))
+            await using (var sessionStream = OpenPrivate(stagingPath))
             using (var client = new WTelegram.Client(what => what switch
                    {
                        "api_id" => apiId.ToString(),
@@ -67,6 +68,15 @@ public static class ConsoleAuth
         Console.WriteLine($"Logged in as {name} ({userId}). Premium: {(isPremium ? "yes" : "no")}.");
         Console.WriteLine($"Session saved to {sessionPath}. Restart the bot to pick it up.");
         return 0;
+    }
+
+    private static FileStream OpenPrivate(string path)
+    {
+        var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.ReadWrite };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = PrivateFile.Mode;
+        var stream = new FileStream(path, options);
+        PrivateFile.Restrict(path);
+        return stream;
     }
 
     private static string Prompt(string label)
