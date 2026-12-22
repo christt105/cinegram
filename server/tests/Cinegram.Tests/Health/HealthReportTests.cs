@@ -114,6 +114,60 @@ public class HealthReportTests
     }
 
     [Fact]
+    public void An_account_that_stops_answering_makes_the_container_unhealthy()
+    {
+        var quiet = new AccountReport(AccountSession.Restored, true, null, Now - HealthReport.SilenceLimit);
+        var silent = new AccountReport(AccountSession.Restored, true, null,
+            Now - HealthReport.SilenceLimit - TimeSpan.FromSeconds(1));
+
+        var answering = Build(Bot(TelegramStatus.State.Ready), quiet);
+        var notAnswering = Build(Bot(TelegramStatus.State.Ready), silent);
+
+        Assert.True(answering.Account!.Answering);
+        Assert.True(answering.Healthy);
+        Assert.False(notAnswering.Account!.Answering);
+        Assert.Equal(HealthVerdict.Unhealthy, notAnswering.Status);
+        Assert.Equal(["Telegram has not answered the account since 2026-10-16 11:56:59 UTC"], notAnswering.Problems);
+    }
+
+    [Fact]
+    public void An_account_that_was_lost_and_could_not_be_resumed_again_is_a_warning()
+    {
+        var lost = new AccountReport(AccountSession.Failed, false, "Timeout", Now - TimeSpan.FromHours(1));
+
+        var report = Build(Bot(TelegramStatus.State.Ready), lost);
+
+        Assert.Null(report.Account!.Answering);
+        Assert.True(report.Healthy);
+        Assert.Equal(["The account session could not be resumed: Timeout"], report.Warnings);
+    }
+
+    [Fact]
+    public void Whether_the_account_answers_is_unknown_until_the_bot_is_up()
+    {
+        var account = new AccountReport(AccountSession.Restored, true, null, Now - TimeSpan.FromHours(1));
+
+        var report = Build(Bot(TelegramStatus.State.Starting), account);
+
+        Assert.Null(report.Account!.Answering);
+        Assert.True(report.Healthy);
+    }
+
+    [Fact]
+    public void A_startup_that_keeps_retrying_is_a_warning_and_then_a_problem_with_its_reason()
+    {
+        const string retrying = "Recovering interrupted transfers failed 3 time(s): database is locked";
+
+        var early = Build(Bot(TelegramStatus.State.Starting, retrying, age: TimeSpan.FromMinutes(1)));
+        var late = Build(Bot(TelegramStatus.State.Starting, retrying, age: HealthReport.StartupGrace + TimeSpan.FromSeconds(1)));
+
+        Assert.Equal(HealthVerdict.Starting, early.Status);
+        Assert.Equal([$"The bot is still starting: {retrying}"], early.Warnings);
+        Assert.Equal(HealthVerdict.Unhealthy, late.Status);
+        Assert.Equal([$"The bot has been starting for more than 5 minutes: {retrying}"], late.Problems);
+    }
+
+    [Fact]
     public void A_failed_database_backup_is_a_warning_that_keeps_the_container_healthy()
     {
         var backup = new DatabaseBackupState(Now, null, null, "The backup directory /backups does not exist.");

@@ -32,6 +32,7 @@ export const loopLabel: Record<string, string> = {
   WatchResume: 'Watch resume',
   Queue: 'Task queue',
   Heartbeat: 'Telegram heartbeat',
+  AccountHeartbeat: 'Account heartbeat',
   JellyfinBackup: 'Jellyfin backup',
 }
 
@@ -52,6 +53,7 @@ export function systemVerdict(health: HealthReport | null, healthError: string |
   }
   if (health.bot.state === 'failed') return { tone: 'bad', text: 'Bot failed to start' }
   if (health.bot.state === 'ready' && health.bot.answering === false) return { tone: 'bad', text: 'Telegram not answering' }
+  if (health.account?.answering === false) return { tone: 'bad', text: 'Account not answering' }
   if (health.status === 'unhealthy') return { tone: 'bad', text: 'Unhealthy' }
 
   const jellyfin = status?.jellyfin
