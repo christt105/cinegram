@@ -30,7 +30,7 @@ public static partial class DownloadPlacementPlanner
             var video = Largest(videos);
             var dirName = MnamerNaming.MovieDirectory(task.Title, task.Year, task.TmdbId);
             var fileName = MnamerNaming.MovieFile(task.Title, task.Year, versionTag, Path.GetExtension(video));
-            var path = MediaNaming.ResolveFreePath(Path.Combine(library.MoviesDir, dirName, fileName), ownedPath, exists);
+            var path = MediaNaming.ResolveFreePath(InsideLibrary(library.MoviesDir, dirName, fileName), ownedPath, exists);
             return [new VideoPlacement(video, path, null, null)];
         }
 
@@ -122,8 +122,17 @@ public static partial class DownloadPlacementPlanner
         var dirName = MnamerNaming.ShowDirectory(task.Title, task.TvdbId, task.TmdbId);
         var seasonDir = MnamerNaming.SeasonDirectory(seasonNumber);
         var fileName = MnamerNaming.EpisodeFile(task.Title, seasonNumber, episodeNumber, versionTag, Path.GetExtension(video));
-        var path = MediaNaming.ResolveFreePath(Path.Combine(library.ShowsDir, dirName, seasonDir, fileName), ownedPath, exists);
+        var path = MediaNaming.ResolveFreePath(InsideLibrary(library.ShowsDir, dirName, seasonDir, fileName), ownedPath, exists);
         return new VideoPlacement(video, path, seasonNumber, episodeNumber);
+    }
+
+    /// <summary>Joins names built from titles and tags under a library root, refusing any name
+    /// that would add a folder or step out of one.</summary>
+    private static string InsideLibrary(string root, params string[] names)
+    {
+        if (names.FirstOrDefault(n => n.IndexOfAny(['/', '\\', '\0']) >= 0 || n is "." or "..") is { } bad)
+            throw new Exception($"Refusing to place a video under \"{bad}\": the name would leave its library folder.");
+        return Path.Combine([root, .. names]);
     }
 
     private static string Largest(IEnumerable<string> videos) =>

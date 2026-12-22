@@ -14,6 +14,7 @@ using Microsoft.Extensions.Logging;
 using Xunit;
 using Cinegram.Data;
 using Cinegram.Jellyfin;
+using Cinegram.MediaFiles;
 using Cinegram.Tests.Data;
 using Cinegram.Tests.Jellyfin;
 using Cinegram.Transfers;
@@ -46,6 +47,7 @@ public class VersionEndpointsTests : IAsyncLifetime
         builder.Services.AddSingleton<TransferTasks>();
         builder.Services.AddSingleton<SeriesVersions>();
         builder.Services.AddSingleton(new JellyfinSettings(null, null, []));
+        builder.Services.AddSingleton(new LibraryPaths("/media/movies", "/media/shows", "/media/downloads"));
         builder.Services.AddSingleton(new JellyfinSeriesDirectory(new StubJellyfinClient(() => [])));
         builder.Services.AddSingleton<TransferListing>();
         _app = builder.Build();

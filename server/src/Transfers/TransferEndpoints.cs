@@ -2,6 +2,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc;
 using Cinegram.Data;
+using Cinegram.Jellyfin;
+using Cinegram.MediaFiles;
 using Cinegram.Versions;
 using Cinegram.Watch;
 
@@ -135,10 +137,13 @@ public static class TransferEndpoints
         app.MapPost("/downloads/{taskId:int}/retry", async (int taskId, TransferTasks tasks, CancellationToken ct) =>
             await tasks.RetryDownloadAsync(taskId, ct) ? Status("ok") : Error(404, "Download task not found"));
 
-        app.MapPost("/uploads/enqueue", async ([FromBody] UploadEnqueueRequest? request, TransferTasks tasks, CancellationToken ct) =>
+        app.MapPost("/uploads/enqueue", async ([FromBody] UploadEnqueueRequest? request, TransferTasks tasks,
+            JellyfinSettings jellyfin, LibraryPaths library, CancellationToken ct) =>
         {
             if (request is not { JellyfinId: { } jellyfinId, MediaType: { } mediaType, Path: { } path, Title: { } title })
                 return Error(422, "jellyfin_id, media_type, path and title are required");
+            if (!UploadSourcePath.TryResolve(path, jellyfin.PathMappings, library, out _))
+                return Error(422, "path must be a file or folder inside a mapped Jellyfin library");
 
             var queued = await tasks.EnqueueUploadAsync(
                 new TransferTasks.UploadRequest(jellyfinId, request.TmdbId, mediaType, path, title, request.Year), ct);
