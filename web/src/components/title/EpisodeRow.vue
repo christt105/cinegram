@@ -34,6 +34,7 @@
         :version-label="p.group.label"
         :context="code"
         :duplicate="p.group.duplicate"
+        :differs="differsOf.get(p.group.collection.id)"
         :jellyfin="p.jellyfin"
         movable
         @move="emit('move', p.group.collection)"
@@ -64,6 +65,7 @@
         :version-label="g.label"
         :context="code"
         :duplicate="g.duplicate"
+        :differs="differsOf.get(g.collection.id)"
         movable
         @move="emit('move', g.collection)"
         @probe="emit('probe', g.collection)"
@@ -83,7 +85,8 @@ import { CircleSlash, DownloadCloud, MonitorPlay, MonitorX, UploadCloud } from '
 import type { CatalogEpisode, TelegramCollection } from '../../api/cinegram'
 import type { SeriesVersion } from '../../api/versions'
 import { PAIRED_MATCHES, type UploadedFileCheck } from '../../api/titles'
-import { versionFromJellyfin, formatDuration } from '../../utils/versions'
+import { versionFromCollection, versionFromJellyfin, formatDuration } from '../../utils/versions'
+import { differingFields } from '../../utils/versionDiff'
 import { formatSize } from '../../utils/format'
 import CopyMark from './CopyMark.vue'
 import VersionCollectionRow from './VersionCollectionRow.vue'
@@ -158,6 +161,11 @@ const groups = computed(() => {
     if (!seen.has(collection.id)) list.push({ collection, label: collection.quality || 'No version', duplicate: false })
   }
   return list
+})
+
+const differsOf = computed(() => {
+  const fields = differingFields(groups.value.map(g => versionFromCollection(g.collection)))
+  return new Map(groups.value.map((g, i) => [g.collection.id, fields[i]]))
 })
 
 const paired = computed(() => {
