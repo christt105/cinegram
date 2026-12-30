@@ -97,11 +97,12 @@ public static class CinegramServices
         services.AddSingleton(_ => new BotSession(settings.Paths.BotDatabase));
         services.AddSingleton(sp =>
         {
-            var bot = new WTelegram.Bot(options.BotToken, options.ApiId, options.ApiHash,
-                sp.GetRequiredService<BotSession>().Connection);
-            settings.Transfers.Apply(bot.Client, "Bot", defaultParallelTransfers: 4);
-            return bot;
+            var connection = new BotConnection(options, sp.GetRequiredService<BotSession>().Connection,
+                sp.GetService<WTelegram.Client.TcpFactory>());
+            settings.Transfers.Apply(connection.Bot.Client, "Bot", defaultParallelTransfers: 4);
+            return connection;
         });
+        services.AddSingleton(sp => sp.GetRequiredService<BotConnection>().Bot);
         services.AddSingleton<UserClientService>();
         services.AddSingleton<BotHeartbeat>();
         services.AddSingleton(sp => new AccountHeartbeat(sp.GetRequiredService<UserClientService>()));
