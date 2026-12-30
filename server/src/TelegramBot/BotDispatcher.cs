@@ -14,6 +14,7 @@ namespace Cinegram.TelegramBot;
 /// </summary>
 public class BotDispatcher
 {
+    private readonly BotConnection _connection;
     private readonly CallbackQueryHandler _callbackQueryHandler;
     private readonly CommandHandler _commandHandler;
 
@@ -24,12 +25,12 @@ public class BotDispatcher
     private readonly TelegramOptions _telegram;
     private int _handlersConnected;
 
-    public BotDispatcher(WTelegram.Bot bot, CommandHandler commandHandler, CallbackQueryHandler callbackQueryHandler,
+    public BotDispatcher(BotConnection connection, CommandHandler commandHandler, CallbackQueryHandler callbackQueryHandler,
         FileHandler fileHandler, MessageHandler messageHandler, PendingActionHandler pendingActionHandler,
         UploadEchoRegistry uploadEchoes, TelegramOptions telegram)
     {
         _telegram = telegram;
-        Bot = bot;
+        _connection = connection;
         _commandHandler = commandHandler;
         _callbackQueryHandler = callbackQueryHandler;
         _fileHandler = fileHandler;
@@ -38,7 +39,7 @@ public class BotDispatcher
         _uploadEchoes = uploadEchoes;
     }
 
-    private WTelegram.Bot Bot { get; }
+    private WTelegram.Bot Bot => _connection.Bot;
 
     /// <summary>
     /// Logs the bot in, drops what piled up while it was down, registers the "/" menu and connects
@@ -47,6 +48,7 @@ public class BotDispatcher
     /// <returns>The bot's username.</returns>
     public async Task<string> ConnectAsync()
     {
+        await _connection.LogInAsync();
         var me = await Bot.GetMe();
         Log.Info($"Bot connected as @{me.Username}");
 
