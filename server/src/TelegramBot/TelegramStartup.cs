@@ -1,5 +1,4 @@
 using Cinegram.Infrastructure;
-using Cinegram.Transfers;
 
 namespace Cinegram.TelegramBot;
 
@@ -7,81 +6,108 @@ namespace Cinegram.TelegramBot;
 /// Brings the bot up: connects and starts taking updates, resumes the account's saved session and
 /// puts back the transfers a restart cut off. Only then is <see cref="TelegramStatus"/> ready, so
 /// no queue claims a task before that recovery.
+/// <para>
+/// A step that fails is tried again with a growing pause, so a network that is down at boot only
+/// delays the bot; <see cref="TelegramStatus.Problem"/> says what it is waiting on meanwhile. Only a
+/// bot token or api id that Telegram rejects fails the startup for good. The greeting to the owner
+/// comes last and cannot undo any of it.
+/// </para>
 /// </summary>
 public sealed class TelegramStartup : SupervisedBackgroundService
 {
-    private readonly WTelegram.Bot _bot;
-    private readonly BotDispatcher _dispatcher;
-    private readonly UserClientService _userClient;
-    private readonly TransferTasks _transfers;
-    private readonly TelegramOptions _options;
-    private readonly TelegramStatus _status;
+    /// <summary>The pause before the first retry; each further one doubles it up to <see cref="MaxRetryDelay"/>.</summary>
+    public static readonly TimeSpan FirstRetryDelay = TimeSpan.FromSeconds(5);
 
-    public TelegramStartup(WTelegram.Bot bot, BotDispatcher dispatcher, UserClientService userClient,
-        TransferTasks transfers, TelegramOptions options, TelegramStatus status)
+    public static readonly TimeSpan MaxRetryDelay = TimeSpan.FromMinutes(5);
+
+    /// <summary>How long the greeting may take; past that the bot simply goes on without it.</summary>
+    public static readonly TimeSpan GreetingTimeout = TimeSpan.FromSeconds(30);
+
+    private readonly ITelegramStartupSteps _steps;
+    private readonly TelegramStatus _status;
+    private readonly Func<int, TimeSpan> _retryDelay;
+
+    /// <param name="retryDelay">The pause after the given failed attempt (1 for the first); <see cref="RetryDelay"/> by default.</param>
+    public TelegramStartup(ITelegramStartupSteps steps, TelegramStatus status, Func<int, TimeSpan>? retryDelay = null)
     {
-        _bot = bot;
-        _dispatcher = dispatcher;
-        _userClient = userClient;
-        _transfers = transfers;
-        _options = options;
+        _steps = steps;
         _status = status;
+        _retryDelay = retryDelay ?? RetryDelay;
     }
 
     public override string Name => "Telegram";
 
     protected override bool RunsUntilShutdown => false;
 
+    public static TimeSpan RetryDelay(int failedAttempts)
+    {
+        var doublings = Math.Clamp(failedAttempts - 1, 0, 16);
+        var delay = FirstRetryDelay * Math.Pow(2, doublings);
+        return delay < MaxRetryDelay ? delay : MaxRetryDelay;
+    }
+
     protected override async Task RunAsync(CancellationToken stoppingToken)
     {
+        string botUsername;
         try
         {
-            await _dispatcher.InitBot();
-
-            var me = await _bot.GetMe();
-            if (!await _userClient.TryResumeSessionAsync(_options.ApiId, _options.ApiHash, me.Username!))
-                Log.Info($"[Startup] No saved user session. Authenticate with `{UserClientService.ReauthInstructions}`.");
-
-            var (restartedDownloads, failedUploads) = await _transfers.RecoverInterruptedAsync(stoppingToken);
-            if (restartedDownloads + failedUploads > 0)
-                Log.Info($"[Startup] A restart cut off {restartedDownloads} download(s), queued again, and {failedUploads} upload(s), marked failed.");
+            botUsername = await RetryAsync("connecting the bot", _steps.ConnectBotAsync, stoppingToken);
         }
-        catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+        catch (Exception ex) when (TelegramErrors.IsInvalidCredential(ex))
         {
-            Log.Error("Failed to run the bot", ex);
+            Log.Error("[Startup] Telegram rejected the bot's credentials; check TELEGRAM_BOT_TOKEN, TELEGRAM_API_ID and TELEGRAM_API_HASH", ex);
             _status.MarkFailed(ex.Message);
             return;
         }
 
+        try
+        {
+            await _steps.ResumeAccountAsync(botUsername, stoppingToken);
+        }
+        catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+        {
+            Log.Error("[Startup] Could not resume the account session; transfers go through the bot", ex);
+        }
+
+        await RetryAsync("recovering interrupted transfers", async ct =>
+        {
+            await _steps.RecoverInterruptedTransfersAsync(ct);
+            return true;
+        }, stoppingToken);
+
         _status.MarkReady();
+
+        try
+        {
+            await _steps.GreetOwnerAsync(stoppingToken).WaitAsync(GreetingTimeout, stoppingToken);
+        }
+        catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+        {
+            Log.Warning($"[Startup] Could not greet the owner (has the owner started the bot, or blocked it?): {ex.Message}");
+        }
     }
-}
 
-/// <summary>
-/// A background loop that needs the bot: it starts once <see cref="TelegramStartup"/> is done, and
-/// not at all when the bot is disabled or failed to start.
-/// </summary>
-public sealed class AfterTelegramStarts : SupervisedBackgroundService
-{
-    private readonly TelegramStatus _status;
-    private readonly Func<CancellationToken, Task> _run;
-    private readonly bool _runsUntilShutdown;
-
-    public AfterTelegramStarts(string name, TelegramStatus status, Func<CancellationToken, Task> run,
-        bool runsUntilShutdown = true)
+    /// <summary>Runs a step until it succeeds; a rejected credential is thrown at once.</summary>
+    private async Task<T> RetryAsync<T>(string step, Func<CancellationToken, Task<T>> run, CancellationToken ct)
     {
-        Name = name;
-        _status = status;
-        _run = run;
-        _runsUntilShutdown = runsUntilShutdown;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                var result = await run(ct);
+                if (attempt > 1)
+                    Log.Info($"[Startup] {Capitalize(step)} succeeded on attempt {attempt}.");
+                return result;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested && !TelegramErrors.IsInvalidCredential(ex))
+            {
+                _status.MarkRetrying($"{Capitalize(step)} failed {attempt} time(s): {ex.Message}");
+                var delay = _retryDelay(attempt);
+                Log.Warning($"[Startup] Attempt {attempt} at {step} failed, retrying in {delay.TotalSeconds:0} s: {ex.Message}");
+                await Task.Delay(delay, ct);
+            }
+        }
     }
 
-    public override string Name { get; }
-
-    protected override bool RunsUntilShutdown => _runsUntilShutdown;
-
-    protected override Task<bool> WaitToStartAsync(CancellationToken stoppingToken) =>
-        _status.WaitUntilSettledAsync(stoppingToken);
-
-    protected override Task RunAsync(CancellationToken stoppingToken) => _run(stoppingToken);
+    private static string Capitalize(string text) => char.ToUpperInvariant(text[0]) + text[1..];
 }

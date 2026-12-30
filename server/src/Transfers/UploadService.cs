@@ -218,6 +218,7 @@ public class UploadService
 
             long totalUploadedBytes = 0;
             long lastReportedTime = DateTime.UtcNow.Ticks;
+            var accountFailed = false;
 
             // 3. Process and upload each video file
             for (int fileIndex = 0; fileIndex < filesToUpload.Count; fileIndex++)
@@ -248,78 +249,26 @@ public class UploadService
 
                 // The account can send parts the bot API would refuse, so the size a file is cut
                 // into follows whichever identity is going to carry it.
-                var useUserClient = _echoes != null && _userClient?.IsAuthenticated == true;
-                var splitLimit = useUserClient
-                    ? _userClient!.SplitLimitBytes
-                    : _tuning.SplitLimitBytes(premiumAccount: false);
-
-                if (fileSize > splitLimit)
+                var useUserClient = !accountFailed && _echoes != null && _userClient?.IsAuthenticated == true;
+                var before = totalUploadedBytes;
+                long[] progress = [totalUploadedBytes, lastReportedTime];
+                try
                 {
-                    Log.Info($"[Uploader] File exceeds split limit ({splitLimit / 1_000_000} MB). Splitting with 7z store-only...");
-                    var partsDir = Path.Combine(tempDir, $"file_{fileIndex}");
-                    if (Directory.Exists(partsDir))
-                        Directory.Delete(partsDir, true);
-                    Directory.CreateDirectory(partsDir);
-
-                    var archiveBaseName = Path.GetFileNameWithoutExtension(videoFile) + ".zip";
-                    var archivePath = Path.Combine(partsDir, archiveBaseName);
-                    await SevenZip.SplitAsync(videoFile, archivePath, splitLimit, ct);
-
-                    var parts = Directory.GetFiles(partsDir, "*.*")
-                        .Where(f => !f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
-                        .OrderBy(f => f)
-                        .ToList();
-
-                    Log.Info($"[Uploader] Split complete. Created {parts.Count} parts.");
-
-                    int? partsCollectionId = null;
-                    for (int partIndex = 0; partIndex < parts.Count; partIndex++)
-                    {
-                        var partPath = parts[partIndex];
-                        var partInfo = new FileInfo(partPath);
-                        Log.Info($"[Uploader] Uploading part {partIndex + 1}/{parts.Count}: {partInfo.Name}");
-
-                        long[] pp = [totalUploadedBytes, lastReportedTime];
-                        var stored = await SendSingleFileWithRetryAsync(
-                            partPath, partInfo.Name, "application/zip", _telegram.OwnerUserId,
-                            TaskProgressReporter(task.Id, pp, totalBytesToUpload, ct), useUserClient, ct: ct);
-                        partial.Sent(stored);
-                        totalUploadedBytes = pp[0];
-                        lastReportedTime = pp[1];
-
-                        var added = await _catalog.AddFileAsync(new Catalog.FileUpload(
-                            stored.MessageId, partInfo.Name, partInfo.Length, "application/zip", DateTime.UtcNow,
-                            UserMessageId: stored.UserMessageId,
-                            TmdbId: task.TmdbId,
-                            TechnicalMetadata: partIndex == 0 ? technicalMetadata : null,
-                            MediaType: TmdbMediaType.Normalize(task.MediaType),
-                            CollectionId: partsCollectionId));
-                        partsCollectionId ??= added.CollectionId;
-                        partial.Registered(added.FileId);
-                    }
+                    await UploadVideoFileAsync(task, videoFile, fileIndex, technicalMetadata, tempDir, partial,
+                        TaskProgressReporter(task.Id, progress, totalBytesToUpload, ct), useUserClient, ct);
                 }
-                else
+                catch (Exception ex) when (useUserClient && ex is not UploadEchoMissingException && !ct.IsCancellationRequested)
                 {
-                    Log.Info($"[Uploader] File is within limit. Uploading directly...");
-                    var mime = GuessMime(videoFile);
-
-                    long[] dp = [totalUploadedBytes, lastReportedTime];
-                    var stored = await SendSingleFileWithRetryAsync(
-                        videoFile, fileInfo.Name, mime, _telegram.OwnerUserId,
-                        TaskProgressReporter(task.Id, dp, totalBytesToUpload, ct), useUserClient, ct: ct);
-                    partial.Sent(stored);
-                    totalUploadedBytes = dp[0];
-                    lastReportedTime = dp[1];
-
-                    var added = await _catalog.AddFileAsync(new Catalog.FileUpload(
-                        stored.MessageId, fileInfo.Name, fileInfo.Length, mime, DateTime.UtcNow,
-                        UserMessageId: stored.UserMessageId,
-                        TmdbId: task.TmdbId,
-                        TechnicalMetadata: technicalMetadata,
-                        MediaType: TmdbMediaType.Normalize(task.MediaType)));
-                    partial.Registered(added.FileId);
+                    Log.Warning($"[Uploader] The account could not upload {fileInfo.Name}, sending it through the bot instead: {ex.Message}");
+                    accountFailed = true;
+                    await UndoUnfinishedFileAsync(task.Id, partial);
+                    progress[0] = before;
+                    await UploadVideoFileAsync(task, videoFile, fileIndex, technicalMetadata, tempDir, partial,
+                        TaskProgressReporter(task.Id, progress, totalBytesToUpload, ct), useUserClient: false, ct);
                 }
 
+                totalUploadedBytes = progress[0];
+                lastReportedTime = progress[1];
                 partial.Complete();
             }
 
@@ -352,6 +301,81 @@ public class UploadService
             {
                 Log.Error($"[Uploader] Failed to clean up temp folder: {tempDir}", ex);
             }
+        }
+    }
+
+    /// <summary>
+    /// Sends one video file as the account or as the bot, cut into 7z volumes when it is over what
+    /// that identity can send in one message, and registers it in the catalog.
+    /// </summary>
+    private async Task UploadVideoFileAsync(UploadTask task, string videoFile, int fileIndex, string? technicalMetadata,
+        string tempDir, PartialUpload partial, Action<long> onProgressDelta, bool useUserClient, CancellationToken ct)
+    {
+        var fileInfo = new FileInfo(videoFile);
+        var fileSize = fileInfo.Length;
+        var splitLimit = useUserClient
+            ? _userClient!.SplitLimitBytes
+            : _tuning.SplitLimitBytes(premiumAccount: false);
+
+        if (fileSize > splitLimit)
+        {
+            Log.Info($"[Uploader] File exceeds split limit ({splitLimit / 1_000_000} MB). Splitting with 7z store-only...");
+            var partsDir = Path.Combine(tempDir, $"file_{fileIndex}");
+            if (Directory.Exists(partsDir))
+                Directory.Delete(partsDir, true);
+            Directory.CreateDirectory(partsDir);
+
+            var archiveBaseName = Path.GetFileNameWithoutExtension(videoFile) + ".zip";
+            var archivePath = Path.Combine(partsDir, archiveBaseName);
+            await SevenZip.SplitAsync(videoFile, archivePath, splitLimit, ct);
+
+            var parts = Directory.GetFiles(partsDir, "*.*")
+                .Where(f => !f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(f => f)
+                .ToList();
+
+            Log.Info($"[Uploader] Split complete. Created {parts.Count} parts.");
+
+            int? partsCollectionId = null;
+            for (int partIndex = 0; partIndex < parts.Count; partIndex++)
+            {
+                var partPath = parts[partIndex];
+                var partInfo = new FileInfo(partPath);
+                Log.Info($"[Uploader] Uploading part {partIndex + 1}/{parts.Count}: {partInfo.Name}");
+
+                var stored = await SendSingleFileWithRetryAsync(
+                    partPath, partInfo.Name, "application/zip", _telegram.OwnerUserId,
+                    onProgressDelta, useUserClient, ct: ct);
+                partial.Sent(stored);
+
+                var added = await _catalog.AddFileAsync(new Catalog.FileUpload(
+                    stored.MessageId, partInfo.Name, partInfo.Length, "application/zip", DateTime.UtcNow,
+                    UserMessageId: stored.UserMessageId,
+                    TmdbId: task.TmdbId,
+                    TechnicalMetadata: partIndex == 0 ? technicalMetadata : null,
+                    MediaType: TmdbMediaType.Normalize(task.MediaType),
+                    CollectionId: partsCollectionId));
+                partsCollectionId ??= added.CollectionId;
+                partial.Registered(added.FileId);
+            }
+        }
+        else
+        {
+            Log.Info($"[Uploader] File is within limit. Uploading directly...");
+            var mime = GuessMime(videoFile);
+
+            var stored = await SendSingleFileWithRetryAsync(
+                videoFile, fileInfo.Name, mime, _telegram.OwnerUserId,
+                onProgressDelta, useUserClient, ct: ct);
+            partial.Sent(stored);
+
+            var added = await _catalog.AddFileAsync(new Catalog.FileUpload(
+                stored.MessageId, fileInfo.Name, fileInfo.Length, mime, DateTime.UtcNow,
+                UserMessageId: stored.UserMessageId,
+                TmdbId: task.TmdbId,
+                TechnicalMetadata: technicalMetadata,
+                MediaType: TmdbMediaType.Normalize(task.MediaType)));
+            partial.Registered(added.FileId);
         }
     }
 

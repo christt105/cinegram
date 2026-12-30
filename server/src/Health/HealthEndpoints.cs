@@ -38,7 +38,7 @@ public static class HealthEndpoints
 
         var accountReport = account is null
             ? null
-            : new AccountReport(account.Session, account.IsPremium, account.SessionProblem);
+            : new AccountReport(account.Session, account.IsPremium, account.SessionProblem, account.LastAnswer);
 
         var loops = hosted.OfType<SupervisedBackgroundService>()
             .Where(loop => loop is AfterTelegramStarts or DatabaseBackupService)

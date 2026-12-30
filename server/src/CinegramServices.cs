@@ -103,6 +103,7 @@ public static class CinegramServices
         });
         services.AddSingleton<UserClientService>();
         services.AddSingleton<BotHeartbeat>();
+        services.AddSingleton(sp => new AccountHeartbeat(sp.GetRequiredService<UserClientService>()));
         services.AddSingleton<TaskQueue>();
         services.AddSingleton<UploadEchoRegistry>();
         services.AddSingleton<IBotChatHistory>(sp => sp.GetRequiredService<UserClientService>());
@@ -139,6 +140,7 @@ public static class CinegramServices
         services.AddSingleton<MessageHandler>();
         services.AddSingleton<BotDispatcher>();
 
+        services.AddSingleton<ITelegramStartupSteps, TelegramStartupSteps>();
         services.AddSingleton<TelegramStartup>();
         services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<TelegramStartup>());
 
@@ -151,6 +153,7 @@ public static class CinegramServices
         AddLoop(services, "UserMessageBackfill", sp => sp.GetRequiredService<UserMessageBackfill>().RunAtStartupAsync,
             runsUntilShutdown: false);
         AddLoop(services, "Heartbeat", sp => sp.GetRequiredService<BotHeartbeat>().RunAsync);
+        AddLoop(services, "AccountHeartbeat", sp => sp.GetRequiredService<AccountHeartbeat>().RunAsync);
 
         if (settings.JellyfinBackup is { } backupOptions)
         {

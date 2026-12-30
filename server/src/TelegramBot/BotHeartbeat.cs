@@ -4,9 +4,11 @@ using Cinegram.Infrastructure;
 namespace Cinegram.TelegramBot;
 
 /// <summary>
-/// Pings Telegram through the bot's connection every minute and remembers when it last answered.
+/// Asks Telegram for the bot's own user every minute and remembers when it last answered.
 /// WTelegram's own keep-alive waits on its ping with no deadline, so a dead connection still looks
 /// connected until TCP gives up, about 15 minutes later; this is what the health report reads.
+/// The request needs an authorized session, unlike an MTProto ping, so a connection that reaches a
+/// data centre where the bot is not logged in does not count as an answer either.
 /// </summary>
 public sealed class BotHeartbeat
 {
@@ -31,7 +33,6 @@ public sealed class BotHeartbeat
     public async Task RunAsync(CancellationToken stoppingToken)
     {
         MarkAnswered();
-        var pingId = Random.Shared.NextInt64();
         var silent = false;
 
         while (true)
@@ -39,7 +40,7 @@ public sealed class BotHeartbeat
             await Task.Delay(Interval, stoppingToken);
             try
             {
-                await _bot.Client.Ping(pingId++).WaitAsync(Timeout, stoppingToken);
+                await _bot.Client.Users_GetUsers(InputUser.Self).WaitAsync(Timeout, stoppingToken);
                 MarkAnswered();
                 if (silent)
                     Log.Info("[Heartbeat] Telegram answers again.");
@@ -48,7 +49,7 @@ public sealed class BotHeartbeat
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 if (!silent)
-                    Log.Warning($"[Heartbeat] Telegram did not answer a ping: {ex.Message}");
+                    Log.Warning($"[Heartbeat] Telegram did not answer the heartbeat: {ex.Message}");
                 silent = true;
             }
         }
