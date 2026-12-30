@@ -5,7 +5,7 @@ namespace Cinegram.Jellyfin;
 /// <summary>
 /// Read-only pass-through to Jellyfin for the web, which no longer receives the Jellyfin token:
 /// <c>GET /jellyfin/{path}</c> is forwarded to <c>JELLYFIN_URL</c> with the server's token. Only
-/// the item, user and show endpoints the web reads are reachable, and only with GET.
+/// the six item, user and show requests the web makes are reachable, and only with GET.
 /// </summary>
 public partial class JellyfinProxy : IDisposable
 {
@@ -33,7 +33,11 @@ public partial class JellyfinProxy : IDisposable
 
     public void Dispose() => _http.Dispose();
 
-    [GeneratedRegex("^(Users|Items|Shows)(/[A-Za-z0-9_-]+)*$")]
+    /// <summary>
+    /// The only requests the web makes: the users, the item list, an item's poster, one item as a
+    /// user sees it, and a show's seasons and episodes.
+    /// </summary>
+    [GeneratedRegex("^(Users|Items|Items/[A-Za-z0-9_-]+/Images/Primary|Users/[A-Za-z0-9_-]+/Items/[A-Za-z0-9_-]+|Shows/[A-Za-z0-9_-]+/(Seasons|Episodes))$")]
     private static partial Regex AllowedPath();
 
     public static bool IsAllowed(string path) => AllowedPath().IsMatch(path);

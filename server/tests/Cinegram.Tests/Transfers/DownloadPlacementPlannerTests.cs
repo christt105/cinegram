@@ -148,4 +148,33 @@ public class DownloadPlacementPlannerTests
 
         Assert.Contains("no episode number", error.Message);
     }
+
+    [Theory]
+    [InlineData("1080p/HDR")]
+    [InlineData("1080p/../../../x")]
+    [InlineData("..")]
+    [InlineData("1080p\0")]
+    public void A_quality_with_separators_or_dots_stays_in_the_season_folder(string quality)
+    {
+        var task = SeasonPack(1);
+        task.Quality = quality;
+
+        var placed = Plan(task, "Historias Corrientes S01E01.mkv");
+
+        var destination = Assert.Single(placed).Destination;
+        Assert.Equal("/lib/shows/Historias Corrientes [tmdbid-31132]/Season 01", Path.GetDirectoryName(destination));
+        Assert.StartsWith("Historias Corrientes S01E01", Path.GetFileName(destination));
+    }
+
+    [Fact]
+    public void A_title_made_of_dots_and_separators_stays_in_the_library()
+    {
+        var task = SeasonPack(1);
+        task.Title = "../../..";
+
+        var placed = Plan(task, "S01E01.mkv");
+
+        Assert.StartsWith("/lib/shows/", Assert.Single(placed).Destination);
+        Assert.DoesNotContain("..", Assert.Single(placed).Destination);
+    }
 }

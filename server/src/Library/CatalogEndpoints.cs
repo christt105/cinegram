@@ -293,7 +293,7 @@ public static class CatalogEndpoints
             var patch = await PatchBody.ReadAsync(http, ct);
             var changes = new Catalog.CollectionChanges();
             foreach (var field in (string[])["name", "quality", "codec", "audio_languages", "subtitle_languages", "tags",
-                         "notes", "technical_metadata", "local_path"])
+                         "notes", "technical_metadata"])
             {
                 var value = patch.String(field);
                 if (!patch.Has(field)) continue;
@@ -307,7 +307,6 @@ public static class CatalogEndpoints
                     case "tags": changes.Tags = value; break;
                     case "notes": changes.Notes = value; break;
                     case "technical_metadata": changes.TechnicalMetadata = value; break;
-                    case "local_path": changes.LocalPath = value; break;
                 }
             }
             changes.SeasonNumber = patch.Int("season_number");

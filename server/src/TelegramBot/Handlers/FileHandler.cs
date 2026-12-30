@@ -5,6 +5,7 @@ using Message = WTelegram.Types.Message;
 using Cinegram.Data;
 using Cinegram.Infrastructure;
 using Cinegram.Library;
+using Cinegram.MediaFiles;
 
 namespace Cinegram.TelegramBot.Handlers;
 
@@ -45,10 +46,7 @@ public class FileHandler
             mimeType = msg.Video.MimeType;
         }
 
-        if (string.IsNullOrEmpty(fileName))
-        {
-            fileName = $"video_{msg.MessageId}.mp4";
-        }
+        fileName = UntrustedFileName.Clean(fileName) ?? $"video_{msg.MessageId}.mp4";
 
         var forward = ForwardMetadata.Extract(msg.ForwardOrigin, msg.TLMessage);
 

@@ -162,6 +162,9 @@ public class LocalMediaService
         if (!_library.TryResolveInsideLibrary(collection.LocalPath, out var fullPath))
             return (false, "Local path is outside the mounted media library.");
 
+        if (!MediaLibrary.IsVideo(fullPath))
+            return (false, "Local path is not a video file, so it is not deleted.");
+
         if (await IsUploadSourceAsync(fullPath))
             return (false, "This file is the library original Cinegram uploaded to Telegram, not a download, so it is not deleted.");
 

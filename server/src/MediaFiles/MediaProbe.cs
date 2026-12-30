@@ -1,5 +1,5 @@
-using System.Diagnostics;
 using System.Text.Json;
+using Cinegram.Infrastructure;
 using Cinegram.Library;
 
 namespace Cinegram.MediaFiles;
@@ -51,37 +51,20 @@ public static class MediaProbe
             ? value.GetString()
             : null;
 
+    /// <summary>How long ffprobe may take on one file before it is killed.</summary>
+    public static readonly TimeSpan Timeout = TimeSpan.FromMinutes(2);
+
     /// <summary>
     /// Runs ffprobe on a file and returns its raw JSON report (format + streams),
     /// which is what the catalogue stores as the collection's technical metadata.
     /// </summary>
     /// <param name="filePath">Path of the media file to inspect.</param>
+    /// <param name="ct">Kills ffprobe when cancelled.</param>
     /// <returns>The ffprobe JSON output.</returns>
     /// <exception cref="Exception">Thrown when ffprobe cannot start or exits with an error.</exception>
-    public static async Task<string> ReadMetadataAsync(string filePath)
-    {
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = "ffprobe",
-            Arguments = $"-v quiet -print_format json -show_format -show_streams \"{filePath}\"",
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-
-        using var process = Process.Start(startInfo);
-        if (process == null) throw new Exception("Failed to start ffprobe process.");
-
-        var output = await process.StandardOutput.ReadToEndAsync();
-        await process.WaitForExitAsync();
-
-        if (process.ExitCode != 0)
-        {
-            var error = await process.StandardError.ReadToEndAsync();
-            throw new Exception($"ffprobe failed with exit code {process.ExitCode}: {error}");
-        }
-
-        return output;
-    }
+    /// <exception cref="TimeoutException">Thrown when ffprobe runs longer than <see cref="Timeout"/>.</exception>
+    public static Task<string> ReadMetadataAsync(string filePath, CancellationToken ct = default) =>
+        ExternalTool.RunAsync("ffprobe",
+            ["-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", "-i", filePath],
+            "probe", ct, Timeout);
 }

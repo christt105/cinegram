@@ -66,6 +66,31 @@ public class LocalMediaServiceTests : IDisposable
         Assert.Null(await LocalPathAsync(collectionId));
     }
 
+    [Fact]
+    public async Task A_local_path_that_is_not_a_video_is_not_deleted()
+    {
+        var file = WriteMovie("folder.jpg");
+        var collectionId = await AddCollectionAsync(file);
+
+        var (ok, error) = await _localMedia.DeleteLocalCopyAsync(collectionId);
+
+        Assert.False(ok);
+        Assert.Contains("not a video", error);
+        Assert.True(File.Exists(file));
+    }
+
+    [Fact]
+    public async Task A_local_path_outside_the_library_is_not_deleted()
+    {
+        var file = Path.Combine(_dir, "database.db");
+        var collectionId = await AddCollectionAsync(Path.Combine(_dir, "movies", "..", "database.db"));
+
+        var (ok, _) = await _localMedia.DeleteLocalCopyAsync(collectionId);
+
+        Assert.False(ok);
+        Assert.True(File.Exists(file));
+    }
+
     private string WriteMovie(string name)
     {
         var path = Path.Combine(_dir, "movies", name);
